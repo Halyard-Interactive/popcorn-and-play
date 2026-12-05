@@ -139,3 +139,59 @@ def test_video_extras_arrive_after_play(paired, monkeypatch):
     assert body["skips"] == [[20.0, 32.0, "sponsor"]] and body["like"] == "" and body["saved"] is False
     assert paired.get("/video/abcdefghijk/extras", params={"sb": 0}).json()["skips"] == []
     assert play_routes.EXTRAS_WAIT < 0.5
+
+
+def test_prepare_counts_nothing_until_start(paired, monkeypatch):
+    """Playback+ gets a video ready before Play: no history entry until /play/{sid}/start."""
+    from types import SimpleNamespace
+
+    from ctrtube import library, transcode, ytinfo
+    from ctrtube.routes import play as play_routes
+
+    info = {"id": "abcdefghijk", "title": "Ready", "duration": 60, "channel": "C", "channel_id": "UC1"}
+
+    class FakeSession:
+        id = "sess1"
+        video_id = "abcdefghijk"
+        duration, segments, profile_name, vis, fps, audio_lang = 60.0, 15, "std", (400, 225), 30, ""
+        profile = SimpleNamespace(maxrate=700_000, abr=128)
+        play_id = 0
+
+        def note_position(self, pos):
+            return 0.0
+
+        async def _ensure_run(self, seg):
+            return None
+
+    fake = FakeSession()
+
+    async def fake_open(video_id, quality, lang=""):
+        return fake, info
+
+    async def no_claim(*a):
+        return None
+
+    async def fake_info(video_id):
+        return info
+
+    async def fake_extras(video_id, skips):
+        return None, []
+
+    plays = []
+    monkeypatch.setattr(transcode, "claim", no_claim)
+    monkeypatch.setattr(transcode, "open_session", fake_open)
+    monkeypatch.setattr(transcode, "session", lambda sid: fake if sid == "sess1" else None)
+    monkeypatch.setattr(ytinfo, "info", fake_info)
+    monkeypatch.setattr(ytinfo, "cached", lambda vid: info)
+    monkeypatch.setattr(play_routes, "_extras", fake_extras)
+    monkeypatch.setattr(library, "record_play", lambda det, device=0: plays.append(det["id"]) or 7)
+    play_routes._extras_tasks.clear()
+
+    r = paired.post("/play/abcdefghijk", params={"quality": "std", "prepare": 1})
+    assert r.status_code == 200 and r.json()["session"] == "sess1"
+    assert plays == [] and fake.play_id == 0
+    assert paired.post("/play/sess1/start", params={"position": 12}).status_code == 200
+    assert plays == ["abcdefghijk"] and fake.play_id == 7
+    assert paired.post("/play/sess1/start", params={"position": 12}).status_code == 200
+    assert plays == ["abcdefghijk"]  # counted once
+    assert paired.post("/play/gone/start").status_code == 410

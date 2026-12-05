@@ -44,7 +44,9 @@ def _extras_task(video_id: str, skips: bool) -> asyncio.Future:
 @router.post("/play/{video_id}", dependencies=auth)
 async def play(request: Request, video_id: str, quality: str = Query("std", pattern="^(low|std|high|ultra|ultraplus|audio)$"),
                t: float = Query(-1), lang: str = Query("", max_length=12, pattern=r"^[A-Za-z-]*$"),
-               sb: int = Query(1, ge=0, le=1)) -> dict:  # fmt: skip
+               sb: int = Query(1, ge=0, le=1), prepare: int = Query(0, ge=0, le=1)) -> dict:  # fmt: skip
+    """Start a session. prepare=1 (Playback+): the 3DS is getting the video ready before Play is
+    pressed. Nothing goes in the history or to YouTube until it calls /play/{session}/start."""
     lang = lang.lower()
     extras = _extras_task(video_id, bool(sb))
     try:
@@ -57,8 +59,9 @@ async def play(request: Request, video_id: str, quality: str = Query("std", patt
         raise HTTPException(status_code=422, detail=str(e)) from e
     det = ytinfo.details(info)
     resume = _resume_point(video_id, det["duration"]) if t < 0 else t
-    s.play_id = library.record_play(det, getattr(request.state, "device_id", 0))
-    s.note_position(resume)
+    if not prepare:
+        s.play_id = library.record_play(det, getattr(request.state, "device_id", 0))
+        s.note_position(resume)
     # Start converting now, not when the first segment is asked for: saves a round trip and ffmpeg's start.
     asyncio.ensure_future(_start_run(s, int(max(0, resume) // transcode.SEG)))
     # The account's view of this video was most likely fetched while it was highlighted; if not,
@@ -68,7 +71,7 @@ async def play(request: Request, video_id: str, quality: str = Query("std", patt
         state, skips = await asyncio.wait_for(asyncio.shield(extras), timeout=EXTRAS_WAIT)
     except asyncio.TimeoutError:
         state, skips, pending = None, [], True
-    if account.signed_in:
+    if account.signed_in and not prepare:
         asyncio.ensure_future(_report_start(video_id, resume))
     return {
         "session": s.id,
@@ -176,6 +179,27 @@ async def stream(sid: str, n: int) -> Response:
         raise HTTPException(status_code=404, detail="Past the end")
     return Response(content=data, media_type="application/octet-stream",
                     headers={"X-Wait-Ms": str(int((time.time() - t0) * 1000))})  # fmt: skip
+
+
+@router.post("/play/{sid}/start", dependencies=auth)
+async def start(request: Request, sid: str, position: float = Query(-1)) -> dict:
+    """Play was pressed on a video got ready with prepare=1: count it now (history, YouTube)."""
+    s = transcode.session(sid)
+    if s is None:
+        raise HTTPException(status_code=410, detail="Session ended")
+    if not s.play_id:
+        info = ytinfo.cached(s.video_id)
+        if info is None:
+            try:
+                info = await ytinfo.info(s.video_id)
+            except ytinfo.YtError as e:
+                raise HTTPException(status_code=422, detail=str(e)) from e
+        pos = max(0.0, position)
+        s.play_id = library.record_play(ytinfo.details(info), getattr(request.state, "device_id", 0))
+        s.note_position(pos)
+        if account.signed_in:
+            asyncio.ensure_future(_report_start(s.video_id, pos))
+    return {"ok": True}
 
 
 @router.post("/play/{sid}/stop", dependencies=auth)

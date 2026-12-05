@@ -153,6 +153,34 @@ static const char* pick_quality(void) {
     return "low";
 }
 
+const char* player_pick_quality(void) { return pick_quality(); }
+
+// Playback+: a pause to load, on a connection slower than the video needs, steps the quality down
+// one notch for this video (the next one starts at the setting again). Not more than every 20 s.
+static float s_step_down_at = -100;
+static char s_next_ready_for[16];  // the video whose Up next was got ready ahead
+
+static void step_down_after_stall(const PlayerStats* ps) {
+    static const char* LADDER[] = {"ultraplus", "ultra", "high", "std", "low"};
+    if (player_switching() || g_time - s_step_down_at < 20.0f) return;
+    if (ps->net_kbps <= 0 || ps->net_kbps > ps->media_kbps * 1.15f) return;  // the connection keeps up: not it
+    const char* cur = player_info()->quality;
+    for (int i = 0; i < 4; i++) {
+        if (strcmp(cur, LADDER[i]) != 0) continue;
+        const char* key = LADDER[i + 1];
+        const char* name = key;
+        for (int q = 1; q < QUALITY_COUNT; q++)
+            if (strcmp(QUALITY[q].key, key) == 0) name = QUALITY[q].name;
+        char msg[96];
+        snprintf(msg, sizeof msg, "Switched to %s so the video stops pausing", name);
+        app_toast(msg, ui_ic_settings_idx, TH_CAUTION);
+        snprintf(s_switch_text, sizeof s_switch_text, "Switching to %s", name);
+        player_switch_quality(key);
+        s_step_down_at = g_time;
+        return;
+    }
+}
+
 // Sound only, or about to be (the picture shows while it opens).
 static void amb_restart(void);
 
@@ -1001,16 +1029,27 @@ static void update(const Input* in, float dt) {
     // Auto quality: two stalls within a minute steps down for the rest of the video.
     PlayerStats ps;
     player_stats(&ps);
-    if (g_config.quality == QUALITY_AUTO && ps.stalls > s_stalls_seen) {
-        if (g_time - s_stall_window > 60) s_stall_window = g_time;
-        else if (strcmp(player_info()->quality, "low") != 0) {
-            s_auto_kbps = 1000;  // remembered for the next video too
-            app_toast("Switched to Data saver for smoother playback", ui_ic_settings_idx, TH_CAUTION);
-            snprintf(s_switch_text, sizeof s_switch_text, "Switching to Data saver");
-            player_switch_quality("low");
+    if (ps.stalls > s_stalls_seen) {
+        if (g_config.quality == QUALITY_AUTO) {
+            if (g_time - s_stall_window > 60) s_stall_window = g_time;
+            else if (strcmp(player_info()->quality, "low") != 0) {
+                s_auto_kbps = 1000;  // remembered for the next video too
+                app_toast("Switched to Data saver for smoother playback", ui_ic_settings_idx, TH_CAUTION);
+                snprintf(s_switch_text, sizeof s_switch_text, "Switching to Data saver");
+                player_switch_quality("low");
+            }
+        } else if (g_config.playback_plus && !player_info()->audio_only) {
+            step_down_after_stall(&ps);
         }
         s_stalls_seen = ps.stalls;
     }
+
+    // Playback+ with Autoplay: near the end (everything loaded), the next video gets ready, so it
+    // starts the moment this one ends.
+    if (g_config.playback_plus && g_config.autoplay && N.count > 0 && player_info()->ready &&
+        strcmp(s_next_ready_for, player_info()->id) != 0 && player_info()->duration > 0 &&
+        player_position() > player_info()->duration - 30.0f && player_prepare(N.items[0].id, pick_quality()))
+        snprintf(s_next_ready_for, sizeof s_next_ready_for, "%s", player_info()->id);
 
     // Battery saver: at the Dim bottom screen time the bottom screen turns off instead of dimming
     // (Never keeps it on).
@@ -1627,6 +1666,7 @@ void player_screen_open(const VideoItem* v) {
     s_last_secs = -1;
     s_stalls_seen = 0;
     s_stall_window = -100;
+    s_step_down_at = -100;
     s_skipped = 0;
     s_ask_seg = -1;
     s_dim = 0;

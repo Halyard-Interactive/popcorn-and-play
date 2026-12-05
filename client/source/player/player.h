@@ -72,6 +72,10 @@ void player_exit(void);
 
 // start_s < 0: resume where it was left (the server remembers).
 void player_open(const char* video_id, const char* title, const char* channel, const char* quality, float start_s);
+// Playback+: get this video ready before Play (the server's answer and its first segment, kept in
+// memory), so player_open starts at once. False when it can't now (Playback+ off, or a video
+// still loading): warm the server up instead.
+bool player_prepare(const char* video_id, const char* quality);
 // Change quality mid-video: the last picture stays on screen, playback goes on from the same moment.
 void player_switch_quality(const char* quality);
 // True from player_switch_quality until the new quality's first picture.

@@ -106,15 +106,11 @@ static void autopilot(Input* in) {
     static const struct { float t; u32 keys; const char* what; float x, y, x2, y2, dur; } steps[] = {
         {8.0f, KEY_R, "tab"},
         {8.4f, KEY_R, "tab"},
-        {8.8f, KEY_R, "history"},
-        {11.0f, KEY_A, "play (Ultra+)"},
-        {20.0f, KEY_SELECT, "quality sheet"},
-        {20.6f, KEY_DUP, "up (Ultra)"},
-        {21.2f, KEY_A, "switch to Ultra"},
-        {28.0f, KEY_SELECT, "quality sheet"},
-        {28.6f, KEY_DDOWN, "down (Ultra+)"},
-        {29.2f, KEY_A, "switch to Ultra+"},
-        {40.0f, KEY_B, "home"},
+        {8.8f, KEY_R, "history (resting on the first video gets it ready)"},
+        {9.6f, KEY_A, "play while it's still being got ready"},
+        {38.0f, KEY_B, "home"},
+        {41.0f, KEY_DDOWN, "next video"},
+        {45.0f, KEY_A, "play the second (ready too?)"},
     };
     static size_t next;
     static struct { bool on, first; float t0, dur, x, y, x2, y2; } touch;

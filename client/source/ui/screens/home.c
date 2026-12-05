@@ -17,6 +17,7 @@
 #include "../../core/sfx.h"
 #include "../../core/update.h"
 #include "../../core/worker.h"
+#include "../../player/player.h"
 #include "../accent.h"
 #include "../anim.h"
 #include "../draw.h"
@@ -538,10 +539,16 @@ static void hero_select(int item) {
 
 static void warm_tick(void) {
     if (!s_warm_id[0] || g_time < s_warm_at) return;
-    // With how it would be played, the server starts converting it: Play is then instant.
+    const char* quality = player_pick_quality();
+    // Playback+: the video's details and first segment are fetched now, so Play starts from memory.
+    if (player_prepare(s_warm_id, quality)) {
+        s_warm_id[0] = 0;
+        return;
+    }
+    // Otherwise, with how it would be played, the server starts converting it: Play is then quick.
     char path[128];
-    snprintf(path, sizeof path, "/video/%s/warm?quality=%s&lang=%s&sb=%d", s_warm_id, QUALITY[g_config.quality].key,
-             config_audio_lang(), g_config.sb_mode != SB_OFF ? 1 : 0);
+    snprintf(path, sizeof path, "/video/%s/warm?quality=%s&lang=%s&sb=%d", s_warm_id, quality, config_audio_lang(),
+             g_config.sb_mode != SB_OFF ? 1 : 0);
     s_warm_id[0] = 0;
     char* job = strdup(path);
     if (job && !job_submit(Q_API, warm_run, (JobDone)free, job)) free(job);

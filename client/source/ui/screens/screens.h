@@ -30,6 +30,8 @@ void player_mini_toggle(void);
 void player_screen_suspend(bool sleeping);
 // Once a frame, inside it, before the screens draw: the video frame to the GPU and Ambient mode's blur.
 void player_screen_prerender(void);
+// The quality a video opened now would play at (the setting, or Auto's pick for this Wi-Fi).
+const char* player_pick_quality(void);
 // YouTube account (sign-in, or the signed-in page); B returns to `back`.
 void account_screen_open(const Screen* back);
 // What Settings learned from the server, so the account page opens showing it straight away.
