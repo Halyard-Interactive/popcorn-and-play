@@ -102,3 +102,16 @@ def test_games_are_offered_through_softtube(paired, monkeypatch, tmp_path):
     (pub / "latest.json").write_text(json.dumps({"build": 1, "size": 5, "sha256": "0" * 64, "url": "/ceasedesist.cia"}))
     assert paired.get("/games").json()["games"] == []  # a size that doesn't match: being published, not offered
     assert paired.get("/games/other/file").status_code == 404
+
+
+def test_new_server_keeps_the_tunnel_an_older_one_left(client, monkeypatch):
+    from ctrtube import db, remote as remote_mod
+
+    db.kv_set("remote_url", "https://kept.trycloudflare.com")
+    monkeypatch.setattr(remote_mod, "_cloudflared_alive", lambda pid: False)
+    monkeypatch.setattr(remote_mod, "_quick_tunnel_pids", lambda port: [4321])
+    monkeypatch.setattr(remote_mod, "_answers", lambda url: url == "https://kept.trycloudflare.com")
+    r = remote_mod.Remote()
+    r._start_quick()
+    assert r.url == "https://kept.trycloudflare.com" and r._pid == 4321
+    assert db.kv_get("remote_pid", "") == "4321"

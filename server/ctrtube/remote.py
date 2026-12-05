@@ -71,6 +71,26 @@ def _cloudflared_alive(pid: int) -> bool:
     return "cloudflared" in (out.stdout or "").lower()
 
 
+def _quick_tunnel_pids(port: int) -> list[int]:
+    """cloudflared processes running a quick tunnel to this server's port (a server from before 0.12.1
+    didn't record its tunnel's pid, and its tunnel can outlive it)."""
+    if sys.platform != "win32":
+        return []
+    ps = ("Get-CimInstance Win32_Process -Filter \"Name='cloudflared.exe'\" | "
+          "ForEach-Object { \"$($_.ProcessId)`t$($_.CommandLine)\" }")  # fmt: skip
+    try:
+        out = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps], capture_output=True,
+                             text=True, timeout=30, creationflags=NO_WINDOW)  # fmt: skip
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    pids = []
+    for line in (out.stdout or "").splitlines():
+        pid, _, cmd = line.partition("\t")
+        if pid.strip().isdigit() and re.search(rf"--url\s+http://(localhost|127\.0\.0\.1):{port}(\s|$)", cmd):
+            pids.append(int(pid))
+    return pids
+
+
 def _answers(url: str) -> bool:
     """Does the tunnel at `url` reach this server?"""
     import urllib.request
@@ -239,6 +259,13 @@ class Remote:
             self.url, self._pid = url, pid
             print(f"[remote] the tunnel from before is still up ({url})", flush=True)
             return
+        if url.endswith(".trycloudflare.com") and not _cloudflared_alive(pid):
+            found = _quick_tunnel_pids(settings.port)
+            if len(found) == 1 and _answers(url):  # one left by an older server, still reaching us: keep it
+                self.url, self._pid = url, found[0]
+                db.kv_set("remote_pid", str(found[0]))
+                print(f"[remote] took over the running tunnel ({url})", flush=True)
+                return
         if _cloudflared_alive(pid):  # ours, but no longer reaching us: replace it
             subprocess.run(["taskkill", "/PID", str(pid), "/F"], capture_output=True, timeout=10, creationflags=NO_WINDOW)
         exe = cloudflared_exe()
