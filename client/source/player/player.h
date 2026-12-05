@@ -106,8 +106,11 @@ void player_stats(PlayerStats* out);
 bool player_has_picture(void);
 // It has played (a picture shown, or the sound under way), not just opening or loading.
 bool player_started(void);
-// HOME menu, applets and sleep: keep the video thread away from the hardware decoder until released.
-bool player_park(bool park);  // false: a thread didn't stop in time
+// HOME menu, sleep, applets (from the system's hooks; neither waits on the player's threads):
+void player_suspend(void);
+void player_resume(void);
+bool player_parked(void);  // the video and sound threads have stepped away from the hardware
+void player_after_resume(void);  // main loop, every frame: finishes a return from the HOME menu
 // Compact JSON fields (no braces) for the periodic stats post; 0 when idle.
 int player_stats_json(char* out, int cap);
 void player_set_saved(bool saved);

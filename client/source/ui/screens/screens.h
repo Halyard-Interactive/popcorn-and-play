@@ -28,6 +28,7 @@ void player_mini_stop(void);
 void player_mini_toggle(void);
 // HOME menu or sleep (from the APT hook in app.c): bottom screen lit again, playback paused.
 void player_screen_suspend(bool sleeping);
+void player_screen_resume(void);
 // Once a frame, inside it, before the screens draw: the video frame to the GPU and Ambient mode's blur.
 void player_screen_prerender(void);
 // The quality a video opened now would play at (the setting, or Auto's pick for this Wi-Fi).

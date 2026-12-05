@@ -57,7 +57,10 @@ def cmd_serve(args: argparse.Namespace) -> int:
         print(f"  (other adapters, usually not the Wi-Fi: {', '.join(others)})", flush=True)
     print(f"  Dashboard (this PC only):  {admin_url()}", flush=True)
     _print_pair_code()
-    uvicorn.run(app, host=args.host or settings.host, port=port, log_level="warning", access_log=args.access_log)
+    from .config import UVICORN_LOOP
+
+    uvicorn.run(app, host=args.host or settings.host, port=port, log_level="warning", access_log=args.access_log,
+                loop=UVICORN_LOOP)
     return 0
 
 

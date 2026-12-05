@@ -37,6 +37,7 @@
 #define START_FRAMES_PLUS 2      // Playback+: starts as soon as a couple of pictures are ready
 #define START_AUDIO_PLUS_MS 200
 #define START_AUDIO_ONLY_MS 160  // sound alone: no picture to line up, start sooner
+#define REBUFFER_MS 4000         // after a stall: wait until this much more is loaded, so it doesn't stall again at the next segment
 #define PROGRESS_EVERY 15.0f
 
 #define TRANSFER_FLAGS                                                                                    \
@@ -89,6 +90,9 @@ static struct {
     volatile bool park;       // HOME menu or sleep: the video thread stays off the decoder...
     volatile bool parked;     // ...and says so (with the hardware decoder shut down)
     volatile bool audio_parked;  // the sound thread too (it stops feeding the DSP)
+    volatile bool suspended;       // away (HOME menu, sleep, an applet): pause and restart on return
+    bool rebuffer;                 // stalled: resume only with REBUFFER_MS loaded ahead
+    volatile bool resume_pending;  // back: player_update does the pause and restart
     bool reseek;              // ...and on resume, start again from a keyframe at the same point
     char open_id[16];
     char quality[16];
@@ -1235,6 +1239,7 @@ static void reset_playback_locked(void) {
     segs_flush();
     frames_flush();
     P.eof = false;
+    P.rebuffer = false;
     P.clock = false;
     P.qhead = P.qcount = 0;
     if (P.audio_on) ndspChnSetPaused(AUDIO_CH, true);
@@ -1481,6 +1486,16 @@ static void audio_only_update(void) {
     }
 }
 
+// Every frame from the main loop, whatever the screen: back from the HOME menu (or sleep), pause and
+// have the decoder restart from a keyframe, then let the threads go on.
+void player_after_resume(void) {
+    if (!P.resume_pending) return;
+    P.resume_pending = false;
+    P.suspended = false;
+    player_before_sleep();
+    P.park = false;
+}
+
 void player_update(void) {
     LightLock_Lock(&P.mx);
     for (int i = 0; i < NFRAMES; i++) {
@@ -1512,9 +1527,14 @@ void player_update(void) {
         bool adone_all = P.eof;
         for (int k = 0; k < P.seg_count; k++) adone_all = adone_all && seg_at(k)->adone;
         bool enough_a = !P.audio_on || aq >= (g_config.playback_plus ? START_AUDIO_PLUS_MS : START_AUDIO_MS) || adone_all;
+        // After a stall (the server or Wi-Fi fell behind), going again with a couple of pictures
+        // only stalls again at the next segment: wait for a segment's worth more first.
+        bool enough_ahead = !P.rebuffer || P.eof || P.loaded_until - P.resume_media >= REBUFFER_MS ||
+                            ready == NFRAMES - 1;
         if (vdone_all && ready == 0 && P.shown >= 0) {
             P.state = PL_ENDED;
-        } else if (enough_v && enough_a) {
+        } else if (enough_v && enough_a && enough_ahead) {
+            P.rebuffer = false;
             P.clock = true;
             P.t0 = svcGetSystemTick();
             P.media0 = P.resume_media;
@@ -1572,6 +1592,7 @@ void player_update(void) {
             P.resume_media = P.shown >= 0 ? P.shown_pts + frame_ms : m;
             P.clock = false;
             P.state = PL_BUFFERING;
+            P.rebuffer = true;
             if (P.audio_on) ndspChnSetPaused(AUDIO_CH, true);
             log_printf("player: stall at %.1f s (frames %d, audio %.0f ms)", m / 1000.0, ready, aq);
         } else if (P.audio_on && valid && ++P.servo_tick >= 6) {
@@ -1658,16 +1679,27 @@ const PlayerInfo* player_info(void) { return &P.info; }
 bool player_has_picture(void) { return s_picture && !P.info.audio_only; }
 bool player_started(void) { return P.st.shown > 0; }
 
-bool player_park(bool park) {
-    P.park = park;
-    if (!park) return true;
-    // Wait (a little) for the video thread to finish its frame and shut the decoder down, and for
-    // the sound thread to step away from the DSP.
-    for (int i = 0; i < 300 && ((!P.parked && P.video) || (!P.audio_parked && P.audio)); i++)
-        svcSleepThread(5 * 1000 * 1000);
-    bool ok = (P.parked || !P.video) && (P.audio_parked || !P.audio);
-    if (!ok) log_printf("player: a thread didn't stop for the HOME menu or sleep (video %d, sound %d)", P.parked, P.audio_parked);
-    return ok;
+// Called from the system's hook on the UI thread as the app is put on hold. The system may already
+// have frozen our other threads there (one could be holding the player's lock or the sound
+// library's), so this only raises flags: the threads stop at their next step (the video thread
+// shuts the decoder down), and the pause itself happens after the return (player_resume).
+void player_suspend(void) {
+    P.suspended = true;
+    P.park = true;
+}
+
+bool player_parked(void) { return (P.parked || !P.video) && (P.audio_parked || !P.audio); }
+
+// The system's hook as the app comes back: still no waiting on the other threads. If the sound
+// thread is out of the sound library, the channel is held paused right away (else the sound
+// queued before HOME would play for a moment); player_update does the rest.
+void player_resume(void) {
+    if (!P.suspended) {
+        P.park = false;
+        return;
+    }
+    if (P.audio_on && (P.audio_parked || !P.audio)) ndspChnSetPaused(AUDIO_CH, true);
+    P.resume_pending = true;
 }
 
 void player_stats(PlayerStats* out) {

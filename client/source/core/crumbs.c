@@ -12,6 +12,9 @@
 #include "update.h"
 
 #define CRUMBS APP_DIR "/crumbs.log"
+#define PREV APP_DIR "/crumbs_prev.log"   // earlier runs' trouble, kept until the server has it
+#define HOME_LOG APP_DIR "/home.log"      // the last hand-over to the HOME menu, step by step
+#define HOME_LOG_RAW "/3ds/ctrtube/home.log"
 #define SENT APP_DIR "/dumps_sent.txt"
 #define DUMPS "sdmc:/luma/dumps/arm11"
 #define CLEAN "-- clean exit"
@@ -26,28 +29,106 @@ static char* s_prev;
 // waits on the SD card while it holds a lock or draws a frame.
 static char s_pend[8192];
 static size_t s_pend_len;
+static FS_Archive s_sd;
+static Handle s_home;  // HOME_LOG, open for the whole run
+static u64 s_home_off;
+
+// A lock that might be held by a thread the system has frozen (HOME menu): give up after ~10 ms
+// rather than wait forever.
+static bool lock_briefly(LightLock* l) {
+    for (int i = 0; i < 20; i++) {
+        if (LightLock_TryLock(l) == 0) return true;
+        svcSleepThread(500 * 1000);
+    }
+    return false;
+}
+
+static char* read_text(const char* path, long keep) {
+    FILE* f = fopen(path, "rb");
+    if (!f) return NULL;
+    fseek(f, 0, SEEK_END);
+    long n = ftell(f);
+    long start = n > keep ? n - keep : 0;
+    fseek(f, start, SEEK_SET);
+    char* buf = n > start ? malloc((size_t)(n - start) + 1) : NULL;
+    if (buf) {
+        size_t got = fread(buf, 1, (size_t)(n - start), f);
+        buf[got] = 0;
+        if (!got) {
+            free(buf);
+            buf = NULL;
+        }
+    }
+    fclose(f);
+    return buf;
+}
+
+// Did the last hand-over finish (back in the app, or the app closed)? If not, its lines are news.
+static bool home_finished(const char* text) {
+    const char* last = text;
+    for (const char* p = text; *p; p++)
+        if (*p == '\n' && p[1]) last = p + 1;
+    return strstr(last, "back in the app") || strstr(last, "awake again") || strstr(last, "-- clean exit");
+}
+
+static void home_open(void) {
+    if (R_FAILED(FSUSER_OpenArchive(&s_sd, ARCHIVE_SDMC, fsMakePath(PATH_EMPTY, "")))) return;
+    if (R_FAILED(FSUSER_OpenFile(&s_home, s_sd, fsMakePath(PATH_ASCII, HOME_LOG_RAW), FS_OPEN_WRITE | FS_OPEN_CREATE, 0))) {
+        s_home = 0;
+        return;
+    }
+    FSFILE_SetSize(s_home, 0);
+    s_home_off = 0;
+}
 
 void crumbs_init(void) {
     LightLock_Init(&s_lock);
     LightLock_Init(&s_flush_lock);
-    FILE* f = fopen(CRUMBS, "rb");
-    if (f) {
-        fseek(f, 0, SEEK_END);
-        long n = ftell(f);
-        long start = n > 6000 ? n - 6000 : 0;
-        fseek(f, start, SEEK_SET);
-        char* buf = malloc((size_t)(n - start) + 1);
-        if (buf) {
-            size_t got = fread(buf, 1, (size_t)(n - start), f);
-            buf[got] = 0;
-            // Ended cleanly? Then there is nothing to report.
-            if (got > 0 && !strstr(buf, CLEAN)) s_prev = buf;
-            else free(buf);
-        }
-        fclose(f);
+    // What to tell the server: anything from earlier runs it never got, the last run's breadcrumbs
+    // if it didn't end cleanly, and the last HOME hand-over if it never finished.
+    char* older = read_text(PREV, 6000);
+    char* last = read_text(CRUMBS, 6000);
+    if (last && strstr(last, CLEAN)) {
+        free(last);
+        last = NULL;
     }
+    char* home = read_text(HOME_LOG, 2000);
+    if (home && home_finished(home)) {
+        free(home);
+        home = NULL;
+    }
+    size_t need = (older ? strlen(older) : 0) + (last ? strlen(last) : 0) + (home ? strlen(home) + 32 : 0) + 4;
+    if (older || last || home) {
+        s_prev = malloc(need);
+        if (s_prev) {
+            snprintf(s_prev, need, "%s%s%s%s", older ? older : "", last ? last : "",
+                     home ? "-- the last HOME hand-over:\n" : "", home ? home : "");
+            FILE* p = fopen(PREV, "wb");  // kept until it has been sent (crumbs_forget)
+            if (p) {
+                fputs(s_prev, p);
+                fclose(p);
+            }
+        }
+    }
+    free(older);
+    free(last);
+    free(home);
+    home_open();
     s_file = fopen(CRUMBS, "wb");
     crumb("-- start %s build %u", APP_VERSION, g_app_build);
+}
+
+void crumbs_home(const char* line) {
+    crumb("home: %s", line);
+    if (!s_home) return;
+    u64 ms = osGetTime();
+    char full[200];
+    int n = snprintf(full, sizeof full, "%02u:%02u:%02u.%03u %s\n", (unsigned)(ms / 3600000 % 24),
+                     (unsigned)(ms / 60000 % 60), (unsigned)(ms / 1000 % 60), (unsigned)(ms % 1000), line);
+    if (n <= 0) return;
+    if (n >= (int)sizeof full) n = (int)sizeof full - 1;
+    u32 written = 0;
+    if (R_SUCCEEDED(FSFILE_Write(s_home, &written, s_home_off, full, (u32)n, FS_WRITE_FLUSH))) s_home_off += written;
 }
 
 void crumb(const char* fmt, ...) {
@@ -63,7 +144,7 @@ void crumb(const char* fmt, ...) {
                      (unsigned)(ms / 60000 % 60), (unsigned)(ms / 1000 % 60), (unsigned)(ms % 1000), line);
     if (n <= 0) return;
     if (n >= (int)sizeof full) n = (int)sizeof full - 1;
-    LightLock_Lock(&s_lock);
+    if (!lock_briefly(&s_lock)) return;  // never wait long: this runs in the system's HOME hooks too
     if (s_pend_len + (size_t)n <= sizeof s_pend) {
         memcpy(s_pend + s_pend_len, full, (size_t)n);
         s_pend_len += (size_t)n;
@@ -90,6 +171,12 @@ void crumbs_flush(void) {
 }
 
 void crumbs_clean_exit(void) {
+    if (s_home) {
+        crumbs_home("-- clean exit");
+        FSFILE_Close(s_home);
+        s_home = 0;
+        FSUSER_CloseArchive(s_sd);
+    }
     if (!s_file) return;
     s_lines = 0;
     crumb(CLEAN);
@@ -106,6 +193,7 @@ const char* crumbs_previous(void) { return s_prev; }
 void crumbs_forget(void) {
     free(s_prev);
     s_prev = NULL;
+    remove(PREV);  // the server has it now
 }
 
 static bool was_sent(const char* name) {

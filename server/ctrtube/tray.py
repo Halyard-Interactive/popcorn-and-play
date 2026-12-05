@@ -72,10 +72,43 @@ def run(port: int | None = None) -> int:
     from .netinfo import lan_ips
     from .routes.admin import WEB, admin_url
 
-    server = uvicorn.Server(uvicorn.Config(app, host=settings.host, port=settings.port, log_config=None,
-                                           log_level="warning", access_log=False))  # fmt: skip
+    from .config import UVICORN_LOOP
+
+    def new_server() -> "uvicorn.Server":
+        return uvicorn.Server(uvicorn.Config(app, host=settings.host, port=settings.port, log_config=None,
+                                             log_level="warning", access_log=False, loop=UVICORN_LOOP))  # fmt: skip
+
+    server = new_server()
     thread = threading.Thread(target=server.run, name="server", daemon=True)
     thread.start()
+    stopping = threading.Event()
+
+    def keep_serving() -> None:
+        """If the server stops answering on its port (whatever the cause), start it again, so a 3DS
+        is never left facing a server that looks alive but isn't listening."""
+        nonlocal server, thread
+        import urllib.request
+
+        misses = 0
+        while not stopping.wait(20):
+            try:
+                with urllib.request.urlopen(f"http://127.0.0.1:{settings.port}/health", timeout=8) as r:
+                    r.read(64)
+                misses = 0
+                continue
+            except Exception:  # noqa: BLE001 - any failure counts
+                misses += 1
+            if misses < 3 or stopping.is_set():
+                continue
+            print("[server] not answering on its port for a minute: starting it again", flush=True)
+            server.should_exit = True
+            thread.join(timeout=15)
+            server = new_server()
+            thread = threading.Thread(target=server.run, name="server", daemon=True)
+            thread.start()
+            misses = 0
+
+    threading.Thread(target=keep_serving, name="keep-serving", daemon=True).start()
 
     def address() -> str:
         ip, _ = lan_ips()
@@ -88,6 +121,7 @@ def run(port: int | None = None) -> int:
         autostart.set_enabled(not autostart.enabled())
 
     def quit_app(icon, item) -> None:
+        stopping.set()
         server.should_exit = True
         icon.stop()
 

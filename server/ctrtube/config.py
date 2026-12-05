@@ -35,6 +35,14 @@ def _env_path(name: str, default: Path) -> Path:
     return Path(value).expanduser().resolve() if value else default
 
 
+# The event loop the server runs on. On Windows not the default "proactor" loop: when a client
+# drops its connection while it's being accepted (a 3DS switched off or frozen mid-request), that
+# loop's accept fails with WinError 64 and it closes the listening socket for good, so the server
+# looks alive but no 3DS can reach it until it's restarted. The selector loop has no such fault.
+# (ffmpeg runs through subprocess.Popen, not asyncio, so nothing here needs the proactor loop.)
+UVICORN_LOOP = "asyncio:SelectorEventLoop" if sys.platform == "win32" else "auto"
+
+
 @dataclass
 class Settings:
     host: str = os.environ.get("CTRTUBE_HOST", "0.0.0.0")

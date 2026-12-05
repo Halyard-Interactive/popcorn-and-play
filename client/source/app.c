@@ -277,7 +277,8 @@ void app_check_server(void) {
         s_health_busy = false;
         free(j);
     }
-    s_next_health = g_time + HEALTH_PERIOD;
+    // Lost the server: look again soon, so the 3DS is back the moment it is (a restart takes seconds).
+    s_next_health = g_time + (g_server.checked && !g_server.online ? 5.0f : HEALTH_PERIOD);
 }
 
 void app_post_selfreport_when_online(const char* json) {
@@ -361,15 +362,17 @@ static void apt_hook(APT_HookType hook, void* param) {
             watchdog_pause(true);
             watchdog_home(HOME_SUSPEND, hook == APTHOOK_ONSLEEP ? "going to sleep" : keyboard ? "opening the keyboard"
                                                                                                : "going to the HOME menu");
-            // Before anything is handed over: pause, and stop every thread that talks to the
-            // hardware (the video decoder is shut down, the sound thread stops feeding the DSP).
+            // Only flags and system calls from here on: the system may already have frozen our other
+            // threads (one could be holding a lock), so nothing waits on them but a short look at
+            // whether they stepped away from the hardware. The pause happens after the return.
             player_screen_suspend(hook == APTHOOK_ONSLEEP);
-            watchdog_home(HOME_PAUSED, "playback paused");
+            watchdog_home(HOME_PAUSED, "player told to stop");
             u64 t0 = svcGetSystemTick();
-            bool parked = player_park(true);
+            while (!player_parked() && (svcGetSystemTick() - t0) / CPU_TICKS_PER_MSEC < 300) svcSleepThread(5 * 1000 * 1000);
+            bool parked = player_parked();
             static char parked_text[96];
             snprintf(parked_text, sizeof parked_text, "%s (%.0f ms)",
-                     parked ? "video and sound threads stopped, decoder off" : "a player thread didn't stop",
+                     parked ? "video and sound threads stopped, decoder off" : "player threads still busy (frozen by the system?)",
                      (svcGetSystemTick() - t0) / CPU_TICKS_PER_MSEC);
             watchdog_home(HOME_PARKED, parked_text);
             watchdog_home(HOME_OURS_DONE, "app ready, the libraries hand over next");
@@ -380,7 +383,7 @@ static void apt_hook(APT_HookType hook, void* param) {
             watchdog_home(HOME_NONE, hook == APTHOOK_ONWAKEUP ? "awake again" : "back in the app");
             backdrop_invalidate();
             ambient_reset();
-            player_park(false);
+            player_screen_resume();
             watchdog_pause(false);
             break;
         default: break;

@@ -644,13 +644,15 @@ static void backlight(bool on) {
 }
 
 // The HOME menu or sleep: light the bottom screen again (the HOME menu needs it) and pause.
+// From the system's hook: light (a system call) and flags only, nothing that waits on our threads.
+// The pause and the decoder restart happen after the return (player_resume, player_update).
 void player_screen_suspend(bool sleeping) {
     (void)sleeping;
     backlight(true);
-    // HOME and sleep alike: pause, and have the decoder start fresh afterwards (it's shut down
-    // while away), from the keyframe before this point.
-    player_before_sleep();
+    player_suspend();
 }
+
+void player_screen_resume(void) { player_resume(); }
 
 static void woke(void) {
     s_idle_since = g_time;

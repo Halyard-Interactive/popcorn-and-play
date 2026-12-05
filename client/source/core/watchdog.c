@@ -29,7 +29,7 @@ void watchdog_home_begin(bool expect_sound) { s_home_sound = expect_sound; }
 void watchdog_home(int step, const char* what) {
     s_home_what = what;
     s_home_step = step;
-    crumb("home: %s", what);  // on the card within a quarter second (this thread flushes)
+    crumbs_home(what);  // on the card at once (and a crumb)
 }
 
 bool watchdog_paused(void) { return s_paused > 0; }

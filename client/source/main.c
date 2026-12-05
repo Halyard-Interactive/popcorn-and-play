@@ -273,6 +273,7 @@ int main(int argc, char** argv) {
         prof_mark("texture uploads");
         jobs_poll_done(16);
         prof_mark("job results");
+        player_after_resume();
         app_update(&in, dt);
         prof_mark("app");
         u64 t1 = svcGetSystemTick();

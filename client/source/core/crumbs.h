@@ -9,6 +9,10 @@
 #include <stddef.h>
 
 void crumbs_init(void);
+// One step of handing over to the HOME menu (or sleep, an applet): a crumb, and a line in its own
+// file written through the FS service directly, at once (safe in the system's hooks: no lock that
+// one of our other threads could be holding).
+void crumbs_home(const char* line);
 void crumb(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
 // Write waiting lines to the card (the watchdog thread does this twice a second).
 void crumbs_flush(void);
