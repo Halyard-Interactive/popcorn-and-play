@@ -1,0 +1,267 @@
+#include "net.h"
+
+#include <3ds.h>
+#include <curl/curl.h>
+#include <malloc.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "log.h"
+
+#define SOC_BUFFER_SIZE 0x100000
+#define MAX_BODY (4u * 1024u * 1024u)
+
+struct NetCtx {
+    CURL* curl;
+};
+
+static u32* s_soc_buf;
+static LightLock s_lock;
+static char s_base[96];    // home network: http://ip:port
+static char s_remote[136]; // internet: https://name (a tunnel), or empty
+static bool s_use_remote;
+static char s_auth[96];
+static char s_ident[64];
+
+#define CA_BUNDLE "romfs:/cacert.pem"  // Mozilla's roots (curl.se), for https tunnels
+
+bool net_global_init(void) {
+    LightLock_Init(&s_lock);
+    s_soc_buf = memalign(0x1000, SOC_BUFFER_SIZE);
+    if (!s_soc_buf) return false;
+    Result rc = socInit(s_soc_buf, SOC_BUFFER_SIZE);
+    if (R_FAILED(rc)) {
+        free(s_soc_buf);
+        s_soc_buf = NULL;
+        return false;
+    }
+    return curl_global_init(CURL_GLOBAL_DEFAULT) == CURLE_OK;
+}
+
+void net_global_exit(void) {
+    curl_global_cleanup();
+    if (s_soc_buf) {
+        socExit();
+        free(s_soc_buf);
+        s_soc_buf = NULL;
+    }
+}
+
+NetCtx* net_ctx_new(void) {
+    NetCtx* ctx = calloc(1, sizeof *ctx);
+    if (!ctx) return NULL;
+    ctx->curl = curl_easy_init();
+    if (!ctx->curl) {
+        free(ctx);
+        return NULL;
+    }
+    return ctx;
+}
+
+void net_ctx_free(NetCtx* ctx) {
+    if (!ctx) return;
+    curl_easy_cleanup(ctx->curl);
+    free(ctx);
+}
+
+void net_set_identity(int model) {
+    snprintf(s_ident, sizeof s_ident, "X-3DS: model=%d; app=%s", model, APP_VERSION);
+}
+
+void net_set_remote(const char* url) {
+    LightLock_Lock(&s_lock);
+    snprintf(s_remote, sizeof s_remote, "%s", url && strncmp(url, "https://", 8) == 0 ? url : "");
+    size_t n = strlen(s_remote);
+    while (n > 0 && s_remote[n - 1] == '/') s_remote[--n] = 0;
+    if (!s_remote[0]) s_use_remote = false;
+    LightLock_Unlock(&s_lock);
+}
+
+void net_use_remote(bool remote) {
+    LightLock_Lock(&s_lock);
+    s_use_remote = remote && s_remote[0];
+    LightLock_Unlock(&s_lock);
+}
+
+bool net_using_remote(void) { return s_use_remote; }
+bool net_has_remote(void) { return s_remote[0] != 0; }
+
+// The URL for path on the chosen (or current) address. Returns false if unusable.
+static bool make_url(char* url, size_t cap, char* auth, size_t auth_cap, const char* path, int which) {
+    LightLock_Lock(&s_lock);
+    bool remote = which < 0 ? s_use_remote : which == 1;
+    snprintf(url, cap, "%s%s", remote ? s_remote : s_base, path);
+    snprintf(auth, auth_cap, "%s", s_auth);
+    LightLock_Unlock(&s_lock);
+    if (strncmp(url, "https://", 8) == 0) return url[8] != 0 && url[8] != '/';
+    return strncmp(url, "http://", 7) == 0 && url[7] != ':';
+}
+
+static void tls_options(CURL* c, const char* url) {
+    if (strncmp(url, "https://", 8) != 0) return;
+    curl_easy_setopt(c, CURLOPT_CAINFO, CA_BUNDLE);
+    curl_easy_setopt(c, CURLOPT_SSL_VERIFYPEER, 1L);
+    curl_easy_setopt(c, CURLOPT_SSL_VERIFYHOST, 2L);
+}
+
+void net_set_server(const char* host, int port, const char* token) {
+    LightLock_Lock(&s_lock);
+    snprintf(s_base, sizeof s_base, "http://%s:%d", host, port);
+    if (token && token[0]) snprintf(s_auth, sizeof s_auth, "Authorization: Bearer %s", token);
+    else s_auth[0] = 0;
+    LightLock_Unlock(&s_lock);
+}
+
+static size_t on_data(char* ptr, size_t size, size_t nmemb, void* user) {
+    HttpResp* r = user;
+    size_t n = size * nmemb;
+    if (r->len + n + 1 > MAX_BODY) return 0;  // abort runaway responses
+    char* grown = realloc(r->data, r->len + n + 1);
+    if (!grown) return 0;
+    r->data = grown;
+    memcpy(r->data + r->len, ptr, n);
+    r->len += n;
+    r->data[r->len] = 0;
+    return n;
+}
+
+static bool perform(NetCtx* ctx, const char* path, bool post, const char* content_type, const void* body, size_t len,
+                    HttpResp* out, long timeout_ms, int which) {
+    memset(out, 0, sizeof *out);
+    char url[320];
+    char auth[96];
+    if (!ctx || !make_url(url, sizeof url, auth, sizeof auth, path, which)) {
+        out->curl_code = CURLE_URL_MALFORMAT;
+        return false;
+    }
+
+    CURL* c = ctx->curl;
+    curl_easy_reset(c);  // keeps the connection cache
+    curl_easy_setopt(c, CURLOPT_URL, url);
+    curl_easy_setopt(c, CURLOPT_NOSIGNAL, 1L);
+    curl_easy_setopt(c, CURLOPT_CONNECTTIMEOUT_MS, 2500L);
+    curl_easy_setopt(c, CURLOPT_TIMEOUT_MS, timeout_ms);
+    curl_easy_setopt(c, CURLOPT_USERAGENT, "SoftTube/" APP_VERSION " (New 3DS)");
+    curl_easy_setopt(c, CURLOPT_ACCEPT_ENCODING, "");  // thumbnails and lists come compressed (curl unpacks them)
+    curl_easy_setopt(c, CURLOPT_WRITEFUNCTION, on_data);
+    curl_easy_setopt(c, CURLOPT_WRITEDATA, out);
+    curl_easy_setopt(c, CURLOPT_TCP_NODELAY, 1L);
+    curl_easy_setopt(c, CURLOPT_BUFFERSIZE, 64L * 1024L);
+    tls_options(c, url);
+
+    struct curl_slist* headers = NULL;
+    if (auth[0]) headers = curl_slist_append(headers, auth);
+    if (s_ident[0]) headers = curl_slist_append(headers, s_ident);
+    if (post) {
+        char ct[96];
+        snprintf(ct, sizeof ct, "Content-Type: %s", content_type ? content_type : "application/octet-stream");
+        headers = curl_slist_append(headers, ct);
+        curl_easy_setopt(c, CURLOPT_POST, 1L);
+        curl_easy_setopt(c, CURLOPT_POSTFIELDS, body ? body : "");
+        curl_easy_setopt(c, CURLOPT_POSTFIELDSIZE, (long)len);
+    }
+    if (headers) curl_easy_setopt(c, CURLOPT_HTTPHEADER, headers);
+
+    CURLcode rc = curl_easy_perform(c);
+    out->curl_code = (int)rc;
+    curl_easy_getinfo(c, CURLINFO_RESPONSE_CODE, &out->status);
+    double total = 0;
+    curl_easy_getinfo(c, CURLINFO_TOTAL_TIME, &total);
+    out->ms = (float)(total * 1000.0);
+    curl_slist_free_all(headers);
+    if (!out->data) {
+        out->data = calloc(1, 1);
+    }
+    return rc == CURLE_OK && out->status >= 200 && out->status < 300;
+}
+
+typedef struct {
+    NetSink sink;
+    void* user;
+} StreamCtx;
+
+static size_t on_stream(char* ptr, size_t size, size_t nmemb, void* user) {
+    StreamCtx* s = user;
+    size_t n = size * nmemb;
+    return s->sink(ptr, n, s->user) ? n : 0;
+}
+
+bool net_get_stream(NetCtx* ctx, const char* path, NetSink sink, void* user, HttpResp* out, long timeout_ms) {
+    memset(out, 0, sizeof *out);
+    char url[320], auth[96];
+    if (!ctx || !make_url(url, sizeof url, auth, sizeof auth, path, -1)) {
+        out->curl_code = CURLE_URL_MALFORMAT;
+        return false;
+    }
+    StreamCtx sc = {sink, user};
+    CURL* c = ctx->curl;
+    curl_easy_reset(c);
+    curl_easy_setopt(c, CURLOPT_URL, url);
+    curl_easy_setopt(c, CURLOPT_NOSIGNAL, 1L);
+    curl_easy_setopt(c, CURLOPT_CONNECTTIMEOUT_MS, 2500L);
+    curl_easy_setopt(c, CURLOPT_TIMEOUT_MS, timeout_ms);
+    curl_easy_setopt(c, CURLOPT_USERAGENT, "SoftTube/" APP_VERSION " (New 3DS)");
+    curl_easy_setopt(c, CURLOPT_ACCEPT_ENCODING, "");  // thumbnails and lists come compressed (curl unpacks them)
+    curl_easy_setopt(c, CURLOPT_WRITEFUNCTION, on_stream);
+    curl_easy_setopt(c, CURLOPT_WRITEDATA, &sc);
+    curl_easy_setopt(c, CURLOPT_BUFFERSIZE, 64L * 1024L);
+    curl_easy_setopt(c, CURLOPT_FAILONERROR, 1L);  // don't stream an error page into the sink
+    tls_options(c, url);
+    struct curl_slist* headers = NULL;
+    if (auth[0]) headers = curl_slist_append(headers, auth);
+    if (s_ident[0]) headers = curl_slist_append(headers, s_ident);
+    if (headers) curl_easy_setopt(c, CURLOPT_HTTPHEADER, headers);
+    CURLcode rc = curl_easy_perform(c);
+    out->curl_code = (int)rc;
+    curl_easy_getinfo(c, CURLINFO_RESPONSE_CODE, &out->status);
+    double total = 0;
+    curl_easy_getinfo(c, CURLINFO_TOTAL_TIME, &total);
+    out->ms = (float)(total * 1000.0);
+    curl_slist_free_all(headers);
+    return rc == CURLE_OK && out->status >= 200 && out->status < 300;
+}
+
+bool net_get(NetCtx* ctx, const char* path, HttpResp* out, long timeout_ms) {
+    return perform(ctx, path, false, NULL, NULL, 0, out, timeout_ms, -1);
+}
+
+bool net_get_at(NetCtx* ctx, bool remote, const char* path, HttpResp* out, long timeout_ms) {
+    return perform(ctx, path, false, NULL, NULL, 0, out, timeout_ms, remote ? 1 : 0);
+}
+
+bool net_post(NetCtx* ctx, const char* path, const char* content_type, const void* body, size_t len, HttpResp* out,
+              long timeout_ms) {
+    return perform(ctx, path, true, content_type, body, len, out, timeout_ms, -1);
+}
+
+void http_resp_free(HttpResp* r) {
+    free(r->data);
+    r->data = NULL;
+    r->len = 0;
+}
+
+const char* net_error_text(const HttpResp* r) {
+    switch (r->curl_code) {
+        case CURLE_OK:
+            break;
+        case CURLE_URL_MALFORMAT:
+            return "Set the server address first";
+        case CURLE_COULDNT_RESOLVE_HOST:
+            return "Server name not found";
+        case CURLE_COULDNT_CONNECT:
+            return "Server not reachable. Is it running?";
+        case CURLE_OPERATION_TIMEDOUT:
+            return "Server took too long to answer";
+        case CURLE_SSL_CONNECT_ERROR:
+        case CURLE_PEER_FAILED_VERIFICATION:
+            return "Secure connection to the server failed";
+        default:
+            return "Network error";
+    }
+    if (r->status == 401) return "Pair this 3DS with the server";
+    if (r->status == 403) return "Wrong or expired pairing code";
+    if (r->status >= 500) return "Server error";
+    if (r->status >= 400) return "Request refused by the server";
+    return "Unexpected server reply";
+}

@@ -1,0 +1,44 @@
+// HTTP to the SoftTube server with libcurl. Each worker thread owns one NetCtx
+// (a curl handle), so connections are reused (keep-alive) per thread.
+#pragma once
+#include <stdbool.h>
+#include <stddef.h>
+
+typedef struct {
+    char* data;  // NUL-terminated for convenience
+    size_t len;
+    long status;    // HTTP status, 0 if no response
+    int curl_code;  // CURLcode
+    float ms;       // total time
+} HttpResp;
+
+typedef struct NetCtx NetCtx;
+
+bool net_global_init(void);
+void net_global_exit(void);
+NetCtx* net_ctx_new(void);
+void net_ctx_free(NetCtx* ctx);
+
+// Server address and token, copied under a lock (safe from any thread).
+void net_set_server(const char* host, int port, const char* token);
+// Sent with every request so the server's dashboard can name this console.
+void net_set_identity(int model);
+// The server's address on the internet (a tunnel, https://...), used away from home.
+void net_set_remote(const char* url);
+// Which address requests go to: false = home network, true = remote.
+void net_use_remote(bool remote);
+bool net_using_remote(void);
+bool net_has_remote(void);
+// One GET to a chosen address (health checks), whichever is in use.
+bool net_get_at(NetCtx* ctx, bool remote, const char* path, HttpResp* out, long timeout_ms);
+
+bool net_get(NetCtx* ctx, const char* path, HttpResp* out, long timeout_ms);
+bool net_post(NetCtx* ctx, const char* path, const char* content_type, const void* body, size_t len, HttpResp* out,
+              long timeout_ms);
+// Streams the body to `sink` instead of memory (large downloads). The sink
+// returns false to abort. out->data stays NULL.
+typedef bool (*NetSink)(const void* data, size_t len, void* user);
+bool net_get_stream(NetCtx* ctx, const char* path, NetSink sink, void* user, HttpResp* out, long timeout_ms);
+void http_resp_free(HttpResp* r);
+// Short human-readable reason for a failed request ("Server not reachable", ...).
+const char* net_error_text(const HttpResp* r);

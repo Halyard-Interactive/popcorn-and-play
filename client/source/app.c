@@ -1,0 +1,455 @@
+#include "app.h"
+
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "core/cJSON.h"
+#include "core/config.h"
+#include "core/crumbs.h"
+#include "core/devsync.h"
+#include "core/log.h"
+#include "core/prof.h"
+#include "core/watchdog.h"
+#include "ui/ambient.h"
+#include "ui/backdrop.h"
+#include "core/shot.h"
+#include "core/stats.h"
+#include "core/update.h"
+#include "core/worker.h"
+#include "player/player.h"
+#include "ui/accent.h"
+#include "ui/anim.h"
+#include "ui/draw.h"
+#include "ui/hints.h"
+#include "ui/screens/screens.h"
+#include "ui/tex.h"
+#include "ui/text.h"
+#include "ui/theme.h"
+#include "ui.h"
+
+#define STATS_PERIOD 5.0f
+#define HEALTH_PERIOD 30.0f
+
+float g_time;
+ServerInfo g_server;
+
+// ---- screens ---------------------------------------------------------------
+
+static const Screen* s_screen;
+static const Screen* s_prev;
+static Spring s_switch;  // 0 -> 1 while a screen change plays
+
+void app_set_screen(const Screen* s) {
+    if (s == s_screen) return;
+    if (s_prev && s_prev->leave) s_prev->leave();  // a change was still playing
+    s_prev = s_screen;
+    s_screen = s;
+    spring_init(&s_switch, 0.0f, TH_SPRING_SMOOTH);
+    spring_to(&s_switch, 1.0f);
+    prof_mark("leaving a screen");
+    if (s_screen->enter) s_screen->enter();
+    prof_mark("opening a screen");
+}
+
+const Screen* app_current_screen(void) { return s_screen; }
+
+// ---- toast -------------------------------------------------------------------
+
+static struct {
+    char msg[96];
+    int icon;
+    u32 tint;
+    float until;
+    Spring show;  // 0 hidden .. 1 shown
+    Label label;
+    C2D_TextBuf buf;
+} s_toast;
+
+void app_toast(const char* msg, int icon, u32 tint) {
+    snprintf(s_toast.msg, sizeof s_toast.msg, "%s", msg);
+    s_toast.icon = icon;
+    s_toast.tint = tint;
+    s_toast.until = g_time + 2.6f;
+    C2D_TextBufClear(s_toast.buf);
+    label_make(&s_toast.label, s_toast.buf, F_BODY, msg, 250.0f, 1);
+    if (s_toast.show.x < 0.05f) s_toast.show.x = 0.0f;
+    spring_set(&s_toast.show, TH_SPRING_BOUNCY);
+    spring_to(&s_toast.show, 1.0f);
+}
+
+static void toast_update(float dt) {
+    if (s_toast.show.target > 0.5f && g_time > s_toast.until) {
+        spring_set(&s_toast.show, TH_SPRING_SMOOTH);
+        spring_to(&s_toast.show, 0.0f);
+    }
+    spring_step(&s_toast.show, dt);
+}
+
+static void toast_draw(void) {
+    float k = s_toast.show.x;
+    if (k < 0.01f || !s_toast.label.valid) return;
+    float a = k > 1.0f ? 1.0f : k;
+    float icon_w = s_toast.icon >= 0 ? 22.0f : 0.0f;
+    float w = s_toast.label.w + icon_w + 28.0f, h = 34.0f;
+    float scale = 0.85f + 0.15f * k;  // grows out of itself (materialize)
+    float sw = w * scale, sh = h * scale;
+    float x = (BOT_W - sw) * 0.5f, y = 10.0f - (1.0f - a) * 10.0f;
+    float old = draw_alpha();
+    draw_set_alpha(old * a);
+    draw_glass(x, y, sw, sh, sh * 0.5f, GLASS_THICK);
+    float tx = x + 14.0f * scale;
+    if (s_toast.icon >= 0) {
+        draw_icon(s_toast.icon, tx, y + (sh - 18.0f) * 0.5f, 18.0f, s_toast.tint);
+        tx += icon_w;
+    }
+    label_draw(&s_toast.label, tx, y + (sh - s_toast.label.h) * 0.5f, TH_GLASS_LABEL);
+    draw_set_alpha(old);
+}
+
+// ---- server status, stats, self-report ---------------------------------------
+
+typedef struct {
+    bool ok;
+    bool via_remote;    // the address that answered
+    char remote[136];   // the server's internet address, as it reports it
+    bool paired;
+    ServerInfo info;
+} HealthJob;
+
+static bool s_health_busy;
+static float s_next_health;
+static float s_next_stats = STATS_PERIOD;
+static char* s_report_json;  // posted once the server answers
+static bool s_report_sent;
+
+static void copy_field(char* dst, size_t cap, const cJSON* root, const char* key) {
+    const cJSON* v = cJSON_GetObjectItemCaseSensitive(root, key);
+    if (cJSON_IsString(v) && v->valuestring) snprintf(dst, cap, "%s", v->valuestring);
+    else snprintf(dst, cap, "missing");
+}
+
+// Home first (faster, and it's how the internet address is learned), then the
+// internet address if there is one: the 3DS moves between them by itself.
+static void health_run(void* arg, NetCtx* net) {
+    HealthJob* j = arg;
+    HttpResp r;
+    bool was_remote = net_using_remote();
+    j->via_remote = false;
+    j->ok = net_get_at(net, false, "/health", &r, was_remote ? 2500 : 4000);
+    if (!j->ok && net_has_remote()) {
+        http_resp_free(&r);
+        j->ok = net_get_at(net, true, "/health", &r, 9000);
+        j->via_remote = true;
+    }
+    if (j->ok) {
+        cJSON* root = cJSON_ParseWithLength(r.data, r.len);
+        const cJSON* name = cJSON_GetObjectItemCaseSensitive(root, "name");
+        if (root && cJSON_IsString(name) && strcmp(name->valuestring, "ctrtube") == 0) {
+            copy_field(j->info.version, sizeof j->info.version, root, "version");
+            copy_field(j->info.ytdlp, sizeof j->info.ytdlp, root, "ytdlp");
+            copy_field(j->info.ffmpeg, sizeof j->info.ffmpeg, root, "ffmpeg");
+            copy_field(j->info.deno, sizeof j->info.deno, root, "deno");
+            j->info.paired = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(root, "paired"));
+            j->paired = j->info.paired;
+            const cJSON* rem = cJSON_GetObjectItemCaseSensitive(root, "remote");
+            if (cJSON_IsString(rem) && rem->valuestring) snprintf(j->remote, sizeof j->remote, "%s", rem->valuestring);
+            const cJSON* k = cJSON_GetObjectItemCaseSensitive(root, "remote_kind");
+            if (cJSON_IsString(k) && k->valuestring) snprintf(j->info.remote_kind, sizeof j->info.remote_kind, "%s", k->valuestring);
+            k = cJSON_GetObjectItemCaseSensitive(root, "remote_state");
+            if (cJSON_IsString(k) && k->valuestring) snprintf(j->info.remote_state, sizeof j->info.remote_state, "%s", k->valuestring);
+            k = cJSON_GetObjectItemCaseSensitive(root, "remote_error");
+            if (cJSON_IsString(k) && k->valuestring) snprintf(j->info.remote_error, sizeof j->info.remote_error, "%s", k->valuestring);
+        } else {
+            j->ok = false;
+            snprintf(j->info.error, sizeof j->info.error, "That address isn't a SoftTube server");
+        }
+        cJSON_Delete(root);
+    } else {
+        snprintf(j->info.error, sizeof j->info.error, "%s", net_error_text(&r));
+    }
+    http_resp_free(&r);
+}
+
+// After a crash: the last run's breadcrumbs, then any Luma crash dumps (a few).
+static void post_crash_info_run(void* arg, NetCtx* net) {
+    HttpResp r;
+    if (arg) {
+        char* text = arg;
+        // Tagged so they read as the previous run in the server's log.
+        size_t cap = strlen(text) * 2 + 64;
+        char* out = malloc(cap);
+        if (out) {
+            size_t o = 0;
+            const char* line = text;
+            while (*line && o + 220 < cap) {
+                const char* nl = strchr(line, '\n');
+                size_t n = nl ? (size_t)(nl - line) : strlen(line);
+                o += (size_t)snprintf(out + o, cap - o, "[previous run] %.*s\n", (int)n, line);
+                line = nl ? nl + 1 : line + n;
+            }
+            net_post(net, "/debug/log", "text/plain", out, o, &r, 5000);
+            http_resp_free(&r);
+            free(out);
+        }
+    }
+    for (int i = 0; i < 3; i++) {
+        char path[160];
+        if (!crumbs_next_dump(path, sizeof path)) break;
+        FILE* f = fopen(path, "rb");
+        if (!f) break;
+        fseek(f, 0, SEEK_END);
+        long n = ftell(f);
+        fseek(f, 0, SEEK_SET);
+        char* buf = n > 0 && n < 1024 * 1024 ? malloc((size_t)n) : NULL;
+        bool ok = buf && fread(buf, 1, (size_t)n, f) == (size_t)n;
+        fclose(f);
+        const char* name = strrchr(path, '/') + 1;
+        char url[96];
+        snprintf(url, sizeof url, "/debug/crash?name=%s&build=%u", name, g_app_build);
+        if (ok && net_post(net, url, "application/octet-stream", buf, (size_t)n, &r, 10000)) crumbs_dump_sent(path);
+        else ok = false;
+        http_resp_free(&r);
+        free(buf);
+        if (!ok) break;
+    }
+}
+
+static void post_crash_info_done(void* arg) { (void)arg; crumbs_forget(); }
+
+static void post_report_run(void* arg, NetCtx* net) {
+    HttpResp r;
+    net_post(net, "/debug/report", "application/json", arg, strlen(arg), &r, 5000);
+    http_resp_free(&r);
+}
+
+static void free_done(void* arg) { free(arg); }
+
+static void health_done(void* arg) {
+    HealthJob* j = arg;
+    bool was_online = g_server.online;
+    if (j->ok) {
+        bool switched = j->via_remote != net_using_remote();
+        net_use_remote(j->via_remote);
+        // At home the server tells a paired 3DS its internet address (or that it has none).
+        if (!j->via_remote && j->paired &&
+            (strcmp(j->remote, g_config.remote) != 0 || strcmp(j->info.remote_kind, g_config.remote_kind) != 0)) {
+            bool was_ready = g_config.remote[0] != 0;
+            snprintf(g_config.remote, sizeof g_config.remote, "%s", j->remote);
+            snprintf(g_config.remote_kind, sizeof g_config.remote_kind, "%s", j->remote[0] ? j->info.remote_kind : "");
+            net_set_remote(g_config.remote);
+            config_save_async();
+            if (!was_ready && g_config.remote[0])
+                app_toast("Away from home is ready: SoftTube works outside your Wi-Fi", ui_ic_server_idx, TH_POSITIVE);
+        }
+        g_server = j->info;
+        g_server.online = true;
+        if (switched && g_server.checked)
+            app_toast(j->via_remote ? "Connected over the internet" : "Back on home Wi-Fi", ui_ic_server_idx, acc());
+        else if (!was_online && g_server.checked) app_toast("Back online", ui_ic_check_idx, TH_POSITIVE);
+        static bool crash_info_sent;
+        if (!crash_info_sent) {
+            crash_info_sent = true;
+            job_submit(Q_BULK, post_crash_info_run, post_crash_info_done, (void*)crumbs_previous());
+        }
+        if (s_report_json && !s_report_sent) {
+            s_report_sent = true;
+            if (!job_submit(Q_API, post_report_run, free_done, s_report_json)) free(s_report_json);
+            s_report_json = NULL;
+        }
+    } else {
+        g_server.online = false;
+        snprintf(g_server.error, sizeof g_server.error, "%s", j->info.error);
+    }
+    g_server.checked = true;
+    s_health_busy = false;
+    free(j);
+}
+
+void app_check_server(void) {
+    if (s_health_busy || !config_has_server()) return;
+    HealthJob* j = calloc(1, sizeof *j);
+    if (!j) return;
+    s_health_busy = true;
+    if (!job_submit(Q_API, health_run, health_done, j)) {
+        s_health_busy = false;
+        free(j);
+    }
+    s_next_health = g_time + HEALTH_PERIOD;
+}
+
+void app_post_selfreport_when_online(const char* json) {
+    free(s_report_json);
+    s_report_json = strdup(json);
+    s_report_sent = false;
+}
+
+typedef struct {
+    char stats[1400];
+} StatsJob;
+
+static void stats_run(void* arg, NetCtx* net) {
+    StatsJob* j = arg;
+    HttpResp r;
+    if (net_post(net, "/debug/stats", "application/json", j->stats, strlen(j->stats), &r, 3000)) {
+        // The reply can carry a command from the laptop (remote debugging).
+        if (r.data && strstr(r.data, "\"cmd\":\"shot\"")) shot_request();
+        http_resp_free(&r);
+        char logs[4096];
+        size_t n = log_drain(logs, sizeof logs);
+        if (n) net_post(net, "/debug/log", "text/plain", logs, n, &r, 3000);
+    }
+    http_resp_free(&r);
+}
+
+static void stats_tick(void) {
+    if (g_time < s_next_stats) return;
+    s_next_stats = g_time + STATS_PERIOD;
+    if (!config_has_server() || !g_server.online) return;
+    StatsJob* j = malloc(sizeof *j);
+    if (!j) return;
+    char extra[700];
+    ThumbStats ts = thumb_stats_take();
+    int n = snprintf(extra, sizeof extra,
+             "\"t\":%.1f,\"net_core\":%d,\"build\":%u,\"thumb_batches\":%d,\"thumb_items\":%d,"
+             "\"thumb_sd\":%d,\"thumb_ms\":%.0f,\"thumb_kb\":%u",
+             g_time, workers_net_core(), g_app_build, ts.batches, ts.items, ts.from_sd, ts.ms_avg, ts.kb);
+    if (n > 0 && n < (int)sizeof extra) player_stats_json(extra + n, (int)sizeof extra - n);
+    stats_take_json(j->stats, sizeof j->stats, extra);
+    if (!job_submit(Q_API, stats_run, free_done, j)) free(j);
+}
+
+// ---- frame-time meter (top screen corner) --------------------------------------
+
+static C2D_TextBuf s_meter_buf;
+static Label s_meter;
+static float s_meter_next;
+
+static void meter_draw(void) {
+    if (!g_config.show_stats) return;
+    if (g_time >= s_meter_next) {
+        s_meter_next = g_time + 0.5f;
+        const StatsView* v = stats_view();
+        char t[48];
+        snprintf(t, sizeof t, "%.0f fps  %.1f ms  late %d", v->fps, v->work_avg, v->late);
+        C2D_TextBufClear(s_meter_buf);
+        label_make(&s_meter, s_meter_buf, F_SMALL, t, 200.0f, 1);
+    }
+    if (!s_meter.valid) return;
+    float w = s_meter.w + 12.0f;
+    draw_rrect(TOP_W - w - 4, 4, w, 15, 7, 0x99000000u);
+    label_draw(&s_meter, TOP_W - w + 2, 6, stats_view()->late ? TH_CAUTION : TH_LABEL_SECONDARY);
+}
+
+// ---- main hooks ----------------------------------------------------------------
+
+// HOME menu, applets and sleep: the app is put on hold. Before that the bottom screen gets its light
+// back and playback pauses; the watchdog knows the wait is on purpose.
+static aptHookCookie s_apt_cookie;
+
+static void apt_hook(APT_HookType hook, void* param) {
+    (void)param;
+    switch (hook) {
+        case APTHOOK_ONSUSPEND:
+        case APTHOOK_ONSLEEP:
+            watchdog_pause(true);
+            player_screen_suspend(hook == APTHOOK_ONSLEEP);
+            player_park(true);
+            break;
+        case APTHOOK_ONRESTORE:
+        case APTHOOK_ONWAKEUP:
+            backdrop_invalidate();
+            ambient_reset();
+            player_park(false);
+            watchdog_pause(false);
+            break;
+        default: break;
+    }
+}
+
+void app_init(void) {
+    aptHook(&s_apt_cookie, apt_hook, NULL);
+    gspLcdInit();  // once: the player turns the bottom screen's light off and on (battery saver)
+    s_toast.buf = C2D_TextBufNew(128);
+    s_meter_buf = C2D_TextBufNew(64);
+    hints_init();
+    spring_init(&s_toast.show, 0.0f, TH_SPRING_BOUNCY);
+    spring_init(&s_switch, 1.0f, TH_SPRING_SMOOTH);
+    s_next_health = 0.0f;
+}
+
+void app_update(const Input* in, float dt) {
+    spring_step(&s_switch, dt);
+    if (s_prev && s_switch.x > 0.98f && spring_settled(&s_switch, 0.01f)) {
+        if (s_prev->leave) s_prev->leave();
+        s_prev = NULL;
+    }
+    if (g_time >= s_next_health) app_check_server();
+    stats_tick();
+    devsync_tick(g_server.online, s_screen == &SCREEN_HOME && player_state() == PL_IDLE);
+    prof_mark("stats and sync");
+    if (s_screen != &SCREEN_PLAYER) player_mini_tick();
+    prof_mark("playing on (mini)");
+    update_tick(g_server.online, g_time);
+    // Tell the user when an update starts and when it's ready.
+    static UpdateState last = UPD_IDLE;
+    UpdateState now = update_info()->state;
+    if (now != last) {
+        if (now == UPD_DOWNLOADING) app_toast("Downloading an update", ui_ic_refresh_idx, acc());
+        if (now == UPD_READY) app_toast("Update installed. Press START to restart", ui_ic_check_idx, TH_POSITIVE);
+        last = now;
+    }
+    toast_update(dt);
+    prof_mark("updates and toasts");
+    if (s_screen && s_screen->update) s_screen->update(in, dt);
+    prof_mark("screen");
+}
+
+// The old screen fades out, then the new one fades in rising a few pixels:
+// two screens of text never overlap. Rides spring-smooth (about 0.45 s).
+static void draw_both(bool top) {
+    float p = s_switch.x;
+    if (p > 1.0f) p = 1.0f;
+    if (p < 0.0f) p = 0.0f;
+    float out = s_prev ? fmaxf(0.0f, 1.0f - p * 2.2f) : 0.0f;
+    float in = s_prev ? fminf(1.0f, fmaxf(0.0f, (p - 0.35f) / 0.65f)) : 1.0f;
+    if (s_prev && out > 0.0f) {
+        draw_set_alpha(out);
+        if (top && s_prev->draw_top) s_prev->draw_top();
+        if (!top && s_prev->draw_bottom) s_prev->draw_bottom();
+    }
+    if (s_screen && in > 0.0f) {
+        draw_set_alpha(in);
+        float rise = floorf((1.0f - ease_bezier(TH_EASE_ENTER, in)) * 8.0f);
+        if (rise > 0) C2D_ViewTranslate(0, rise);
+        if (top && s_screen->draw_top) s_screen->draw_top();
+        if (!top && s_screen->draw_bottom) s_screen->draw_bottom();
+        if (rise > 0) C2D_ViewReset();
+    }
+    draw_set_alpha(1.0f);
+}
+
+void app_prerender(void) {
+    if (s_screen == &SCREEN_PLAYER) player_screen_prerender();
+}
+
+void app_draw_top(void) {
+    draw_both(true);
+    if (s_screen != &SCREEN_PLAYER) player_mini_draw_top();
+    meter_draw();
+}
+
+void app_draw_bottom(void) {
+    draw_both(false);
+    toast_draw();
+}
+
+void app_exit(void) {
+    if (s_screen && s_screen->leave) s_screen->leave();
+    aptUnhook(&s_apt_cookie);
+    gspLcdExit();
+    C2D_TextBufDelete(s_toast.buf);
+    C2D_TextBufDelete(s_meter_buf);
+    free(s_report_json);
+}

@@ -1,0 +1,190 @@
+#include "update.h"
+
+#include <3ds.h>
+#include <mbedtls/sha256.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "cJSON.h"
+#include "config.h"
+#include "log.h"
+#include "net.h"
+
+#define CHECK_PERIOD (30.0f * 60.0f)
+
+static LightLock s_lock;
+static UpdateInfo s_shared;  // written by the update thread under s_lock
+static UpdateInfo s_ui;      // copy for the UI thread
+static Thread s_thread;
+static volatile bool s_busy;
+static bool s_restart;
+static float s_next_check = 3.0f;  // first check shortly after start-up
+
+static void set_state(UpdateState st, const char* error) {
+    LightLock_Lock(&s_lock);
+    s_shared.state = st;
+    if (error) snprintf(s_shared.error, sizeof s_shared.error, "%s", error);
+    LightLock_Unlock(&s_lock);
+}
+
+typedef struct {
+    Handle cia;
+    u64 offset;
+    u64 total;
+    mbedtls_sha256_context sha;
+    bool write_failed;
+} Sink;
+
+static bool sink_write(const void* data, size_t len, void* user) {
+    Sink* s = user;
+    u32 written = 0;
+    if (R_FAILED(FSFILE_Write(s->cia, &written, s->offset, data, (u32)len, 0)) || written != len) {
+        s->write_failed = true;
+        return false;
+    }
+    mbedtls_sha256_update_ret(&s->sha, data, len);
+    s->offset += len;
+    LightLock_Lock(&s_lock);
+    s_shared.progress = s->total ? (float)s->offset / (float)s->total : 0.0f;
+    LightLock_Unlock(&s_lock);
+    return true;
+}
+
+static bool hex_equal(const unsigned char* digest, const char* hex) {
+    static const char* H = "0123456789abcdef";
+    if (strlen(hex) != 64) return false;
+    for (int i = 0; i < 32; i++) {
+        if (hex[2 * i] != H[digest[i] >> 4] || hex[2 * i + 1] != H[digest[i] & 15]) return false;
+    }
+    return true;
+}
+
+static void update_thread(void* unused) {
+    (void)unused;
+    NetCtx* net = net_ctx_new();
+    HttpResp r;
+    set_state(UPD_CHECKING, NULL);
+    if (!net || !net_get(net, "/update", &r, 6000)) {
+        set_state(UPD_FAILED, net ? net_error_text(&r) : "Out of memory");
+        if (net) http_resp_free(&r);
+        goto out;
+    }
+    cJSON* root = cJSON_ParseWithLength(r.data, r.len);
+    http_resp_free(&r);
+    const cJSON* build = cJSON_GetObjectItemCaseSensitive(root, "build");
+    const cJSON* size = cJSON_GetObjectItemCaseSensitive(root, "size");
+    const cJSON* sha = cJSON_GetObjectItemCaseSensitive(root, "sha256");
+    const cJSON* ver = cJSON_GetObjectItemCaseSensitive(root, "version");
+    if (!cJSON_IsNumber(build) || !cJSON_IsNumber(size) || !cJSON_IsString(sha)) {
+        cJSON_Delete(root);
+        set_state(UPD_FAILED, "Bad update info from the server");
+        goto out;
+    }
+    unsigned server_build = (unsigned)build->valuedouble;
+    char want_sha[65];
+    snprintf(want_sha, sizeof want_sha, "%s", sha->valuestring);
+    LightLock_Lock(&s_lock);
+    s_shared.build = server_build;
+    snprintf(s_shared.version, sizeof s_shared.version, "%s", cJSON_IsString(ver) ? ver->valuestring : "");
+    LightLock_Unlock(&s_lock);
+    u64 total = (u64)size->valuedouble;
+    cJSON_Delete(root);
+    if (server_build <= g_app_build) {
+        set_state(UPD_CURRENT, NULL);
+        goto out;
+    }
+
+    log_printf("update: build %u -> %u, %llu KB", g_app_build, server_build, (unsigned long long)(total / 1024));
+    if (R_FAILED(amInit())) {
+        set_state(UPD_FAILED, "Can't reach the installer (AM)");
+        goto out;
+    }
+    Sink sink = {0};
+    sink.total = total;
+    Result rc = AM_StartCiaInstall(MEDIATYPE_SD, &sink.cia);
+    if (R_FAILED(rc)) {
+        amExit();
+        set_state(UPD_FAILED, "Installer refused the update");
+        log_printf("update: AM_StartCiaInstall 0x%08lX", (unsigned long)rc);
+        goto out;
+    }
+    mbedtls_sha256_init(&sink.sha);
+    mbedtls_sha256_starts_ret(&sink.sha, 0);
+    set_state(UPD_DOWNLOADING, NULL);
+    bool ok = net_get_stream(net, "/update/cia", sink_write, &sink, &r, 120000);
+    unsigned char digest[32];
+    mbedtls_sha256_finish_ret(&sink.sha, digest);
+    mbedtls_sha256_free(&sink.sha);
+    if (ok && sink.offset == total && hex_equal(digest, want_sha)) {
+        rc = AM_FinishCiaInstall(sink.cia);
+        if (R_SUCCEEDED(rc)) {
+            set_state(UPD_READY, NULL);
+            log_printf("update: installed build %u", server_build);
+        } else {
+            set_state(UPD_FAILED, "Install didn't finish");
+            log_printf("update: AM_FinishCiaInstall 0x%08lX", (unsigned long)rc);
+        }
+    } else {
+        AM_CancelCIAInstall(sink.cia);
+        set_state(UPD_FAILED, !ok ? (sink.write_failed ? "Couldn't write the update" : net_error_text(&r))
+                                  : "Download was damaged, try again");
+        log_printf("update: failed (ok=%d bytes=%llu/%llu)", ok, (unsigned long long)sink.offset,
+                   (unsigned long long)total);
+    }
+    amExit();
+out:
+    net_ctx_free(net);
+    s_busy = false;
+}
+
+void update_init(void) {
+    LightLock_Init(&s_lock);
+    if (envIsHomebrew()) {
+        s_shared.state = s_ui.state = UPD_OFF;  // .3dsx: development build
+    }
+}
+
+void update_check(void) {
+    if (s_busy || s_shared.state == UPD_OFF || s_shared.state == UPD_READY) return;
+    if (s_thread) {
+        threadJoin(s_thread, 2ULL * 1000 * 1000 * 1000);  // it has finished (s_busy is false): never wait long
+        threadFree(s_thread);
+        s_thread = NULL;
+    }
+    s_busy = true;
+    s32 prio = 0x30;
+    svcGetThreadPriority(&prio, CUR_THREAD_HANDLE);
+    // Lowest priority, on core 1 when allowed: never competes with drawing.
+    s_thread = threadCreate(update_thread, NULL, 32 * 1024, prio + 4, 1, false);
+    if (!s_thread) s_thread = threadCreate(update_thread, NULL, 32 * 1024, prio + 4, -2, false);
+    if (!s_thread) s_busy = false;
+}
+
+void update_tick(bool server_online, float now) {
+    LightLock_Lock(&s_lock);
+    s_ui = s_shared;
+    LightLock_Unlock(&s_lock);
+    if (server_online && g_config.auto_update && now >= s_next_check && !s_busy) {
+        s_next_check = now + CHECK_PERIOD;
+        update_check();
+    }
+}
+
+const UpdateInfo* update_info(void) { return &s_ui; }
+
+void update_restart(void) {
+    if (s_ui.state != UPD_READY) return;
+    aptSetChainloaderToSelf();
+    s_restart = true;
+}
+
+bool update_restart_requested(void) { return s_restart; }
+
+void update_exit(void) {
+    if (s_thread) {
+        threadJoin(s_thread, 5ULL * 1000 * 1000 * 1000);
+        threadFree(s_thread);
+        s_thread = NULL;
+    }
+}

@@ -1,0 +1,55 @@
+# Python
+__pycache__/
+*.pyc
+server/.venv/
+server/data/
+.pytest_cache/
+
+# Secrets (TV sign-in tokens, pairing tokens live in server/data)
+*.token
+secrets.json
+
+# 3DS build output
+client/build/
+client/*.3dsx
+client/*.smdh
+client/*.elf
+client/*.cia
+client/*.bnr
+client/*.icn
+client/romfs/gfx/
+client/romfs/font/
+client/tests/build/
+client/elf/
+
+# Downloaded tools (re-fetched by setup)
+tools/bin/
+
+# Editors / OS
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store
+
+# Generated install QR (contains this machine's LAN address)
+install-ctrtube-qr.png
+
+# Build manifest for the self-updater (written by tools/build.ps1)
+client/ctrtube.build.json
+
+# Build and packaging output (PyInstaller work files hold this machine's paths)
+build/
+dist/
+*.spec
+
+# Logs and caches the server writes while running
+server/logs/
+server/cache/
+*.log
+
+# Sound previews and audition folders (not part of the app)
+/*.wav
+/Tab sound options/
+
+# Deeds & Dice is a separate project with its own home
+/ceasedesist/

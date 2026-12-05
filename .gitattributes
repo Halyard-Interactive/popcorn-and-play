@@ -1,0 +1,8 @@
+# Keep text files as they are written here (LF), on every system.
+* text=auto eol=lf
+*.png binary
+*.ico binary
+*.wav binary
+*.ogg binary
+*.woff2 binary
+*.ttf binary
