@@ -12,7 +12,7 @@ endif
 TOPDIR ?= $(CURDIR)
 include $(DEVKITARM)/3ds_rules
 
-APP_VERSION		:=	0.11.0
+APP_VERSION		:=	0.11.1
 # Set by tools/build.ps1 (yyMMddHHmm); the self-updater compares it.
 APP_BUILD		?=	0
 APP_TITLE		:=	SoftTube

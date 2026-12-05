@@ -108,9 +108,12 @@ static void autopilot(Input* in) {
         {8.4f, KEY_R, "tab"},
         {8.8f, KEY_R, "history (resting on the first video gets it ready)"},
         {9.6f, KEY_A, "play while it's still being got ready"},
-        {38.0f, KEY_B, "home"},
-        {41.0f, KEY_DDOWN, "next video"},
-        {45.0f, KEY_A, "play the second (ready too?)"},
+        {18.0f, 0, "HOME menu (simulated)"},
+        {21.0f, 0, "back from the HOME menu (simulated)"},
+        {22.0f, KEY_A, "play again"},
+        {32.0f, 0, "HOME menu (simulated)"},
+        {32.3f, 0, "back from the HOME menu (simulated)"},
+        {32.6f, KEY_A, "play again at once"},
     };
     static size_t next;
     static struct { bool on, first; float t0, dur, x, y, x2, y2; } touch;
@@ -119,6 +122,8 @@ static void autopilot(Input* in) {
             float x2 = steps[next].x2 > 0 ? steps[next].x2 : steps[next].x, y2 = steps[next].y2 > 0 ? steps[next].y2 : steps[next].y;
             touch = (typeof(touch)){true, true, g_time, steps[next].dur > 0.02f ? steps[next].dur : 0.02f,
                                     steps[next].x, steps[next].y, x2, y2};
+        } else if (steps[next].keys == 0 && strstr(steps[next].what, "HOME")) {
+            app_simulate_home(strstr(steps[next].what, "back") == NULL);
         } else {
             in->down |= steps[next].keys;
             in->held |= steps[next].keys;  // a real press is "held" on its first frame too
@@ -180,6 +185,7 @@ static void read_input(Input* in) {
 int main(int argc, char** argv) {
     (void)argc;
     (void)argv;
+    app_early_hooks();  // before anything registers its own HOME hooks: these run after theirs
     log_init();
 
     // Self-report first: it measures the CPU with and without the speed-up,

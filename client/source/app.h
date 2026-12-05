@@ -53,6 +53,9 @@ void app_post_selfreport_when_online(const char* json);
 // Called from main.c
 void app_init(void);
 void app_update(const Input* in, float dt);
+// First thing in main, before the graphics and sound libraries start (their HOME hooks come after).
+void app_early_hooks(void);
+void app_simulate_home(bool going);  // dev only: the app's side of the HOME menu, in an emulator
 // Once a frame after C3D_FrameBegin, before the screens draw: GPU work they read (render to texture).
 void app_prerender(void);
 void app_draw_top(void);

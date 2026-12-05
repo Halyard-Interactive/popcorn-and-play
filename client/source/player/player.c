@@ -87,7 +87,8 @@ static struct {
     bool switching;       // ...and its first picture hasn't arrived yet
     volatile bool mvd_reset;  // after sleep: shut the decoder down and start it again before decoding
     volatile bool park;       // HOME menu or sleep: the video thread stays off the decoder...
-    volatile bool parked;     // ...and says so
+    volatile bool parked;     // ...and says so (with the hardware decoder shut down)
+    volatile bool audio_parked;  // the sound thread too (it stops feeding the DSP)
     bool reseek;              // ...and on resume, start again from a keyframe at the same point
     char open_id[16];
     char quality[16];
@@ -692,6 +693,13 @@ static void video_thread(void* arg) {
     bool tried = false;
     while (!P.quit) {
         if (P.park) {
+            // The decoder is handed back before the HOME menu (or sleep) takes over, not left open
+            // mid-stream; it starts again afterwards, from a keyframe (see player_before_sleep).
+            if (s_mvd) {
+                mvdstdExit();
+                s_mvd = false;
+                tried = false;
+            }
             P.parked = true;
             svcSleepThread(10 * 1000 * 1000);
             continue;
@@ -800,6 +808,12 @@ static void audio_thread(void* arg) {
     bool eof_flushed = false;
 
     while (!P.quit) {
+        if (P.park) {  // HOME menu or sleep: no DSP calls while it's handed over
+            P.audio_parked = true;
+            svcSleepThread(10 * 1000 * 1000);
+            continue;
+        }
+        P.audio_parked = false;
         LightLock_Lock(&P.mx);
         if (gen != P.dgen) {
             gen = P.dgen;
@@ -1644,12 +1658,16 @@ const PlayerInfo* player_info(void) { return &P.info; }
 bool player_has_picture(void) { return s_picture && !P.info.audio_only; }
 bool player_started(void) { return P.st.shown > 0; }
 
-void player_park(bool park) {
+bool player_park(bool park) {
     P.park = park;
-    if (!park) return;
-    // Wait (a little) for the video thread to finish the frame it's on.
-    for (int i = 0; i < 80 && !P.parked && P.video; i++) svcSleepThread(5 * 1000 * 1000);
-    if (!P.parked) log_printf("player: the video thread didn't stop for the HOME menu or sleep");
+    if (!park) return true;
+    // Wait (a little) for the video thread to finish its frame and shut the decoder down, and for
+    // the sound thread to step away from the DSP.
+    for (int i = 0; i < 300 && ((!P.parked && P.video) || (!P.audio_parked && P.audio)); i++)
+        svcSleepThread(5 * 1000 * 1000);
+    bool ok = (P.parked || !P.video) && (P.audio_parked || !P.audio);
+    if (!ok) log_printf("player: a thread didn't stop for the HOME menu or sleep (video %d, sound %d)", P.parked, P.audio_parked);
+    return ok;
 }
 
 void player_stats(PlayerStats* out) {

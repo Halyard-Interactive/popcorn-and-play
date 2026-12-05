@@ -19,6 +19,7 @@
 
 static FILE* s_file;
 static LightLock s_lock;
+static LightLock s_flush_lock;  // the watchdog and a clean exit may both write
 static int s_lines;
 static char* s_prev;
 // Lines wait here and reach the card from the watchdog thread (crumbs_flush), so no thread ever
@@ -28,6 +29,7 @@ static size_t s_pend_len;
 
 void crumbs_init(void) {
     LightLock_Init(&s_lock);
+    LightLock_Init(&s_flush_lock);
     FILE* f = fopen(CRUMBS, "rb");
     if (f) {
         fseek(f, 0, SEEK_END);
@@ -72,16 +74,19 @@ void crumb(const char* fmt, ...) {
 
 void crumbs_flush(void) {
     static char out[sizeof s_pend];
+    LightLock_Lock(&s_flush_lock);
     LightLock_Lock(&s_lock);
     size_t n = s_pend_len;
     memcpy(out, s_pend, n);
     s_pend_len = 0;
     FILE* f = s_file;
     LightLock_Unlock(&s_lock);
-    if (!n || !f) return;
-    fwrite(out, 1, n, f);
-    fflush(f);
-    fsync(fileno(f));  // on the card now, not in a buffer
+    if (n && f) {
+        fwrite(out, 1, n, f);
+        fflush(f);
+        fsync(fileno(f));  // on the card now, not in a buffer
+    }
+    LightLock_Unlock(&s_flush_lock);
 }
 
 void crumbs_clean_exit(void) {

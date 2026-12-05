@@ -22,6 +22,7 @@ typedef enum {
 
 // Needs the DSP firmware (sdmc:/3ds/dspfirm.cdc); without it, stays silent.
 bool sfx_init(void);
+bool sfx_ready(void);  // the sound library started (the DSP is in use)
 void sfx_exit(void);
 void sfx_play(Sfx s);
 // The DSP is running (video audio shares it).

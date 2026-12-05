@@ -107,7 +107,7 @@ bool player_has_picture(void);
 // It has played (a picture shown, or the sound under way), not just opening or loading.
 bool player_started(void);
 // HOME menu, applets and sleep: keep the video thread away from the hardware decoder until released.
-void player_park(bool park);
+bool player_park(bool park);  // false: a thread didn't stop in time
 // Compact JSON fields (no braces) for the periodic stats post; 0 when idle.
 int player_stats_json(char* out, int cap);
 void player_set_saved(bool saved);

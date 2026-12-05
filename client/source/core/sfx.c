@@ -42,6 +42,8 @@ static void load(int i) {
     fclose(f);
 }
 
+bool sfx_ready(void) { return s_ok; }
+
 bool sfx_init(void) {
     Result rc = ndspInit();
     if (R_FAILED(rc)) {

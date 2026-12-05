@@ -102,8 +102,12 @@ static void update_thread(void* unused) {
     }
     Sink sink = {0};
     sink.total = total;
+    // The HOME menu uses the installer too: while ours is open, HOME is refused (the system shows its
+    // "not now" icon) instead of left waiting.
+    aptSetHomeAllowed(false);
     Result rc = AM_StartCiaInstall(MEDIATYPE_SD, &sink.cia);
     if (R_FAILED(rc)) {
+        aptSetHomeAllowed(true);
         amExit();
         set_state(UPD_FAILED, "Installer refused the update");
         log_printf("update: AM_StartCiaInstall 0x%08lX", (unsigned long)rc);
@@ -132,6 +136,7 @@ static void update_thread(void* unused) {
         log_printf("update: failed (ok=%d bytes=%llu/%llu)", ok, (unsigned long long)sink.offset,
                    (unsigned long long)total);
     }
+    aptSetHomeAllowed(true);
     amExit();
 out:
     net_ctx_free(net);

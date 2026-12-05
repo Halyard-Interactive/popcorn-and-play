@@ -645,9 +645,11 @@ static void backlight(bool on) {
 
 // The HOME menu or sleep: light the bottom screen again (the HOME menu needs it) and pause.
 void player_screen_suspend(bool sleeping) {
+    (void)sleeping;
     backlight(true);
-    if (sleeping) player_before_sleep();
-    else if (player_state() == PL_PLAYING || player_state() == PL_BUFFERING) player_set_paused(true);
+    // HOME and sleep alike: pause, and have the decoder start fresh afterwards (it's shut down
+    // while away), from the keyframe before this point.
+    player_before_sleep();
 }
 
 static void woke(void) {

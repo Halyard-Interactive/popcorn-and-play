@@ -11,6 +11,7 @@
 #include "core/devsync.h"
 #include "core/log.h"
 #include "core/prof.h"
+#include "core/sfx.h"
 #include "core/watchdog.h"
 #include "ui/ambient.h"
 #include "ui/backdrop.h"
@@ -346,19 +347,37 @@ static void meter_draw(void) {
 
 // HOME menu, applets and sleep: the app is put on hold. Before that the bottom screen gets its light
 // back and playback pauses; the watchdog knows the wait is on purpose.
-static aptHookCookie s_apt_cookie;
+static aptHookCookie s_apt_cookie, s_apt_last;
+static dspHookCookie s_dsp_before, s_dsp_after;
 
 static void apt_hook(APT_HookType hook, void* param) {
     (void)param;
     switch (hook) {
         case APTHOOK_ONSUSPEND:
-        case APTHOOK_ONSLEEP:
+        case APTHOOK_ONSLEEP: {
+            // The keyboard is an applet too (it pauses the watchdog before it opens): no DSP steps then.
+            bool keyboard = watchdog_paused();
+            watchdog_home_begin(hook == APTHOOK_ONSUSPEND && !keyboard && sfx_ready());
             watchdog_pause(true);
+            watchdog_home(HOME_SUSPEND, hook == APTHOOK_ONSLEEP ? "going to sleep" : keyboard ? "opening the keyboard"
+                                                                                               : "going to the HOME menu");
+            // Before anything is handed over: pause, and stop every thread that talks to the
+            // hardware (the video decoder is shut down, the sound thread stops feeding the DSP).
             player_screen_suspend(hook == APTHOOK_ONSLEEP);
-            player_park(true);
+            watchdog_home(HOME_PAUSED, "playback paused");
+            u64 t0 = svcGetSystemTick();
+            bool parked = player_park(true);
+            static char parked_text[96];
+            snprintf(parked_text, sizeof parked_text, "%s (%.0f ms)",
+                     parked ? "video and sound threads stopped, decoder off" : "a player thread didn't stop",
+                     (svcGetSystemTick() - t0) / CPU_TICKS_PER_MSEC);
+            watchdog_home(HOME_PARKED, parked_text);
+            watchdog_home(HOME_OURS_DONE, "app ready, the libraries hand over next");
             break;
+        }
         case APTHOOK_ONRESTORE:
         case APTHOOK_ONWAKEUP:
+            watchdog_home(HOME_NONE, hook == APTHOOK_ONWAKEUP ? "awake again" : "back in the app");
             backdrop_invalidate();
             ambient_reset();
             player_park(false);
@@ -368,8 +387,35 @@ static void apt_hook(APT_HookType hook, void* param) {
     }
 }
 
+// Registered before the graphics library's own hook, so it runs after it: by then the GPU is idle.
+static void apt_last(APT_HookType hook, void* param) {
+    (void)param;
+    if (hook == APTHOOK_ONSUSPEND || hook == APTHOOK_ONSLEEP) watchdog_home(HOME_GPU_IDLE, "graphics handed over");
+}
+
+// Around the sound library's own DSP hook: one runs just before it, one just after.
+static void dsp_before(DSP_HookType hook) {
+    if (hook == DSPHOOK_ONSLEEP) watchdog_home(HOME_SOUND_GOING, "handing the sound over");
+}
+static void dsp_after(DSP_HookType hook) {
+    if (hook == DSPHOOK_ONSLEEP) watchdog_home(HOME_SOUND_GONE, "sound handed over, the HOME menu is next");
+}
+
+// Dev only (autopilot): run the app's side of going to the HOME menu and coming back, as libctru
+// would call the hooks (newest first), for emulators that have no HOME menu.
+void app_simulate_home(bool going) {
+    apt_hook(going ? APTHOOK_ONSUSPEND : APTHOOK_ONRESTORE, NULL);
+    apt_last(going ? APTHOOK_ONSUSPEND : APTHOOK_ONRESTORE, NULL);
+}
+
+void app_early_hooks(void) {
+    aptHook(&s_apt_last, apt_last, NULL);
+    dspHook(&s_dsp_after, dsp_after);
+}
+
 void app_init(void) {
     aptHook(&s_apt_cookie, apt_hook, NULL);
+    dspHook(&s_dsp_before, dsp_before);  // after the sound library started (sfx_init): runs before its hook
     gspLcdInit();  // once: the player turns the bottom screen's light off and on (battery saver)
     s_toast.buf = C2D_TextBufNew(128);
     s_meter_buf = C2D_TextBufNew(64);

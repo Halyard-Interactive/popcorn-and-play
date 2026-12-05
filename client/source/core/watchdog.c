@@ -20,6 +20,20 @@ static volatile int s_paused;
 
 void watchdog_frame(void) { s_frames++; }
 
+static volatile int s_home_step;
+static const char* volatile s_home_what = "";
+static volatile bool s_home_sound;
+
+void watchdog_home_begin(bool expect_sound) { s_home_sound = expect_sound; }
+
+void watchdog_home(int step, const char* what) {
+    s_home_what = what;
+    s_home_step = step;
+    crumb("home: %s", what);  // on the card within a quarter second (this thread flushes)
+}
+
+bool watchdog_paused(void) { return s_paused > 0; }
+
 void watchdog_pause(bool paused) {
     s_paused += paused ? 1 : -1;
     if (s_paused < 0) s_paused = 0;
@@ -32,9 +46,24 @@ static void watch(void* arg) {
     double worst = 0;
     u32 seen = s_frames;
     u64 since = svcGetSystemTick();  // when the frame count last moved (this thread's own clock)
+    int home_seen = HOME_NONE;
+    u64 home_since = since;
+    bool home_told = false;
     while (!s_quit) {
         svcSleepThread(250LL * 1000 * 1000);
         u64 now = svcGetSystemTick();
+        // Handing over to the HOME menu: a step that doesn't move on is a freeze there.
+        int step = s_home_step;
+        if (step != home_seen) {
+            home_seen = step;
+            home_since = now;
+            home_told = false;
+        }
+        int done = s_home_sound ? HOME_SOUND_GONE : HOME_GPU_IDLE;
+        if (step > HOME_NONE && step < done && !home_told && (double)(now - home_since) / SYSCLOCK_ARM11 > 8.0) {
+            home_told = true;
+            crumb("home: stuck for 8 s after step %d, \"%s\" (player state %d)", step, s_home_what, (int)player_state());
+        }
         u32 frames = s_frames;
         if (frames != seen || s_paused) {
             seen = frames;
