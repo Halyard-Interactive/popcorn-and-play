@@ -2,6 +2,14 @@ import pytest
 from fastapi.testclient import TestClient
 
 
+@pytest.fixture(autouse=True)
+def no_real_tunnels(monkeypatch):
+    """Tests never start a real cloudflared (it would reach the live server on this PC)."""
+    from ctrtube import remote
+
+    monkeypatch.setattr(remote, "cloudflared_exe", lambda: None)
+
+
 @pytest.fixture()
 def client(tmp_path, monkeypatch):
     from ctrtube.config import settings

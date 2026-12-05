@@ -59,6 +59,29 @@ def _tailscale_signed_in() -> bool:
         return False
 
 
+def _cloudflared_alive(pid: int) -> bool:
+    """Is process `pid` still running, and is it cloudflared (never act on some other process)?"""
+    if pid <= 0:
+        return False
+    try:
+        out = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"], capture_output=True, text=True,
+                             timeout=10, creationflags=NO_WINDOW)  # fmt: skip
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return "cloudflared" in (out.stdout or "").lower()
+
+
+def _answers(url: str) -> bool:
+    """Does the tunnel at `url` reach this server?"""
+    import urllib.request
+
+    try:
+        with urllib.request.urlopen(f"{url}/health", timeout=10) as r:
+            return b'"ctrtube"' in r.read(200)
+    except Exception:  # noqa: BLE001 - any failure: no
+        return False
+
+
 def cloudflared_exe() -> str | None:
     return _find("cloudflared", [settings.data_dir / "tools" / "cloudflared.exe",
                                  Path(r"C:\Program Files (x86)\cloudflared\cloudflared.exe")])  # fmt: skip
@@ -76,6 +99,7 @@ class Remote:
         self._retry: threading.Timer | None = None
         self._wait = RETRY_FIRST
         self._gen = 0  # bumps on every (re)start: a stale watcher or retry does nothing
+        self._pid = 0  # a quick tunnel running on its own (outlives the server)
 
     # -- settings, kept in the database ----------------------------------------------------------
 
@@ -165,7 +189,7 @@ class Remote:
                 if self.kind == "tailscale":
                     self._start_tailscale()
                 elif self.kind == "cf_quick":
-                    self._start_cloudflared(["tunnel", "--no-autoupdate", "--url", f"http://localhost:{settings.port}"])
+                    self._start_quick()
                 else:
                     if not cfg["cf_token"]:
                         raise RuntimeError("Paste the tunnel token from the Cloudflare dashboard first")
@@ -180,6 +204,8 @@ class Remote:
                     beacon.publish(self.url)  # a 3DS away from home finds the new address there
                     if self._proc:
                         threading.Thread(target=self._watch, args=(self._proc, gen), daemon=True).start()
+                    elif self._pid:
+                        threading.Thread(target=self._watch_pid, args=(self._pid, gen), daemon=True).start()
             except Exception as e:  # noqa: BLE001 - shown to the user as is
                 self.state = "error"
                 self.error = str(e)
@@ -203,6 +229,63 @@ class Remote:
         self._retry = threading.Timer(wait, again)
         self._retry.daemon = True
         self._retry.start()
+
+    def _start_quick(self) -> None:
+        """A quick tunnel that keeps running when the server restarts: reuse the one already running if it
+        still reaches this server, else start one on its own (not a child that dies with the server)."""
+        pid = int(db.kv_get("remote_pid", "0") or 0)
+        url = db.kv_get("remote_url", "") or ""
+        if url.endswith(".trycloudflare.com") and _cloudflared_alive(pid) and _answers(url):
+            self.url, self._pid = url, pid
+            print(f"[remote] the tunnel from before is still up ({url})", flush=True)
+            return
+        if _cloudflared_alive(pid):  # ours, but no longer reaching us: replace it
+            subprocess.run(["taskkill", "/PID", str(pid), "/F"], capture_output=True, timeout=10, creationflags=NO_WINDOW)
+        exe = cloudflared_exe()
+        if not exe:
+            raise RuntimeError("cloudflared isn't installed. Use 'Get cloudflared' on this page")
+        log_path = settings.logs_dir / "cloudflared.log"
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        args = [exe, "tunnel", "--no-autoupdate", "--url", f"http://localhost:{settings.port}"]
+        flags = 0
+        if sys.platform == "win32":  # its own process: no console, own group, outside the server's job
+            flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
+        with open(log_path, "w", encoding="utf-8", errors="replace") as log:
+            try:
+                proc = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=log,
+                                        creationflags=flags | getattr(subprocess, "CREATE_BREAKAWAY_FROM_JOB", 0))  # fmt: skip
+            except OSError:  # the job doesn't allow leaving it: the tunnel then ends with the server
+                proc = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=log,
+                                        creationflags=flags)  # fmt: skip
+        db.kv_set("remote_pid", str(proc.pid))
+        deadline = time.time() + 45
+        while time.time() < deadline:
+            time.sleep(0.4)
+            text = log_path.read_text(encoding="utf-8", errors="replace")
+            m = re.search(r"https://[\w-]+\.trycloudflare\.com", text)
+            if m:
+                self.url, self._pid = m.group(0), proc.pid
+                return
+            if proc.poll() is not None:
+                busy = "429" in text or "Tunnelstore" in text
+                raise RuntimeError("Cloudflare is turning new tunnels away for a while" if busy
+                                   else "cloudflared stopped. Is this PC online?")
+        proc.kill()
+        raise RuntimeError("Cloudflare didn't give an address in time")
+
+    def _watch_pid(self, pid: int, gen: int) -> None:
+        """Like _watch, for a tunnel running on its own (checked every 20 s)."""
+        while gen == self._gen and _cloudflared_alive(pid):
+            time.sleep(20)
+        if gen != self._gen or self.kind == "off":
+            return
+        print("[remote] the tunnel stopped; starting it again", flush=True)
+        with self._lock:
+            if gen != self._gen:
+                return
+            self.state, self.error, self.url = "error", "The tunnel stopped", ""
+            db.kv_set("remote_pid", "0")
+            self._schedule_retry_locked(gen)
 
     def _watch(self, proc: subprocess.Popen, gen: int) -> None:
         """A tunnel that stops (the network dropped, Cloudflare restarted it) is started again."""
@@ -273,7 +356,17 @@ class Remote:
             for _ in proc.stderr:
                 pass
 
+    def _stop_tunnel_process(self) -> None:
+        """Stop our own quick tunnel (by the process recorded for it, checked to be cloudflared)."""
+        pid = self._pid or int(db.kv_get("remote_pid", "0") or 0)
+        if _cloudflared_alive(pid):
+            subprocess.run(["taskkill", "/PID", str(pid), "/F"], capture_output=True, timeout=10, creationflags=NO_WINDOW)
+        self._pid = 0
+        db.kv_set("remote_pid", "0")
+
     def _stop_locked(self) -> None:
+        if self.saved()["kind"] != "cf_quick" and (self._pid or db.kv_get("remote_pid", "0") not in ("", "0")):
+            self._stop_tunnel_process()  # remote access changed away from the quick tunnel
         if self._proc and self._proc.poll() is None:
             self._proc.terminate()
             try:

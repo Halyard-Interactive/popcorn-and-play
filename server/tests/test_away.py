@@ -64,10 +64,10 @@ def test_remote_retries_with_growing_pauses(client, monkeypatch):
 
     monkeypatch.setattr(remote_mod.threading, "Timer", FakeTimer)
 
-    def busy(args):
+    def busy():
         raise RuntimeError("Cloudflare is turning new tunnels away for a while")
 
-    monkeypatch.setattr(r, "_start_cloudflared", busy)
+    monkeypatch.setattr(r, "_start_quick", busy)
     db.kv_set("remote_kind", "cf_quick")
     for _ in range(3):
         r._apply()
@@ -94,6 +94,11 @@ def test_games_are_offered_through_softtube(paired, monkeypatch, tmp_path):
     assert g["title"] == "000400000CEA5E00" and g["build"] == 2612051110 and g["url"] == "/games/deedsdice/file"
     part = paired.get(g["url"], headers={"Range": "bytes=4-7"})
     assert part.status_code == 206 and part.content == b"CIA!"
+    # The games themselves ask too, with no SoftTube token.
+    del paired.headers["Authorization"]
+    latest = paired.get("/games/deedsdice/latest.json").json()
+    assert latest == {"build": 2612051110, "version": "0.1.0", "sha256": g["sha256"], "size": len(cia), "url": "/games/deedsdice/file"}
+    assert paired.get("/games/deedsdice/file").content == cia
     (pub / "latest.json").write_text(json.dumps({"build": 1, "size": 5, "sha256": "0" * 64, "url": "/ceasedesist.cia"}))
     assert paired.get("/games").json()["games"] == []  # a size that doesn't match: being published, not offered
     assert paired.get("/games/other/file").status_code == 404

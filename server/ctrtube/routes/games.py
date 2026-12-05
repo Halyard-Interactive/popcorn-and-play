@@ -4,8 +4,13 @@ is installed there and the PC offers a newer build.
 
 Each game publishes into a folder of its own (its tools/publish.ps1): latest.json and the .cia.
 
-GET /games              the games on offer: name, title id, build, version, size, sha256
-GET /games/{key}/file   a game's .cia (Range works, so a download can carry on)
+GET /games                     the games on offer: name, title id, build, version, size, sha256
+GET /games/{key}/latest.json   one game's offer, in the shape of its own update server's latest.json
+GET /games/{key}/file          a game's .cia (Range works, so a download can carry on)
+
+No pairing needed: the games update themselves through this too (they have no SoftTube token), and
+all it hands out is the owner's own game builds, each checked against its SHA-256. Away from home it's
+reached only through the tunnel, whose address is in the owner's secret gist.
 """
 
 from __future__ import annotations
@@ -13,12 +18,10 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse
 
-from ..pairing import require_device
-
-router = APIRouter(dependencies=[Depends(require_device)])
+router = APIRouter()
 
 GAMES = {
     "deedsdice": {"name": "Deeds & Dice", "dir": ".deedsdice", "title": "000400000CEA5E00"},
@@ -48,6 +51,15 @@ def offer(key: str) -> dict | None:
 @router.get("/games")
 async def games() -> dict:
     return {"games": [o for o in (offer(k) for k in GAMES) if o]}
+
+
+@router.get("/games/{key}/latest.json")
+async def game_latest(key: str) -> dict:
+    """Like the game's own server's latest.json, with "url" pointing at the file here."""
+    o = offer(key) if key in GAMES else None
+    if o is None:
+        raise HTTPException(status_code=404, detail="Not on offer right now")
+    return {"build": o["build"], "version": o["version"], "sha256": o["sha256"], "size": o["size"], "url": o["url"]}
 
 
 @router.get("/games/{key}/file")
