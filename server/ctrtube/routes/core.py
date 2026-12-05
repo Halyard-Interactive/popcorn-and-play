@@ -7,7 +7,7 @@ import time
 from fastapi import APIRouter, Header, HTTPException
 from pydantic import BaseModel, Field
 
-from .. import API_VERSION, __version__, library, pairing, tools
+from .. import API_VERSION, __version__, beacon, library, pairing, tools
 from ..remote import remote
 
 router = APIRouter()
@@ -29,6 +29,7 @@ async def health(authorization: str | None = Header(default=None), x_3ds: str | 
         "paired": paired,
         # Where to reach this server away from home (only told to paired devices).
         "remote": remote.url if paired and remote.state == "on" else "",
+        "beacon": beacon.raw_url() if paired else "",  # where to look up the address when away from home
         # ...and how (tailscale, cf_quick, cf_token), and whether it's working, so the 3DS can say so.
         "remote_kind": remote.kind if paired and remote.kind != "off" else "",
         "remote_state": remote.state if paired and remote.kind != "off" else "",

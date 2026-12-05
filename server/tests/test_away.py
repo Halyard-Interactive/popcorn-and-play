@@ -1,0 +1,99 @@
+"""Away from home: the address gist, retries, and the other games' updates (beacon.py, remote.py, routes/games.py)."""
+
+import hashlib
+import json
+
+
+def test_health_tells_a_paired_3ds_where_to_look(paired, client):
+    from ctrtube import db
+
+    db.kv_set("beacon_gist", "a" * 32)
+    db.kv_set("beacon_user", "someone")
+    body = paired.get("/health").json()
+    assert body["beacon"] == "https://gist.githubusercontent.com/someone/" + "a" * 32 + "/raw/softtube.json"
+
+
+def test_beacon_writes_only_the_address(client, monkeypatch, tmp_path):
+    from ctrtube import beacon, db
+
+    calls = []
+
+    class Done:
+        returncode, stdout, stderr = 0, "", ""
+
+    monkeypatch.setattr(beacon, "GH", tmp_path / "gh.exe")
+    (tmp_path / "gh.exe").write_text("")
+    monkeypatch.setattr(beacon, "_gh", lambda *a, **k: calls.append(a) or Done())
+
+    class Now:  # run the background write here
+        def __init__(self, target, daemon=None):
+            self.target = target
+
+        def start(self):
+            self.target()
+
+    monkeypatch.setattr(beacon.threading, "Thread", Now)
+    beacon._last = ""
+    assert beacon.publish("https://x.trycloudflare.com") is False  # no gist yet
+    db.kv_set("beacon_gist", "b" * 32)
+    assert beacon.publish("https://x.trycloudflare.com") is True
+    args = calls[0]
+    assert args[:4] == ("api", "-X", "PATCH", "gists/" + "b" * 32)
+    content = json.loads(args[-1].split("=", 1)[1])
+    assert set(content) == {"softtube", "at"} and content["softtube"] == "https://x.trycloudflare.com"
+    beacon.publish("https://x.trycloudflare.com")
+    assert len(calls) == 1  # the same address isn't written twice
+
+
+def test_remote_retries_with_growing_pauses(client, monkeypatch):
+    from ctrtube import db, remote as remote_mod
+
+    r = remote_mod.Remote()
+    started = []
+
+    class FakeTimer:
+        def __init__(self, wait, fn):
+            started.append(wait)
+            self.daemon = False
+
+        def start(self):
+            pass
+
+        def cancel(self):
+            pass
+
+    monkeypatch.setattr(remote_mod.threading, "Timer", FakeTimer)
+
+    def busy(args):
+        raise RuntimeError("Cloudflare is turning new tunnels away for a while")
+
+    monkeypatch.setattr(r, "_start_cloudflared", busy)
+    db.kv_set("remote_kind", "cf_quick")
+    for _ in range(3):
+        r._apply()
+    assert started == [120, 240, 480]
+    assert r.state == "error" and "trying again" in r.error
+    db.kv_set("remote_kind", "off")
+    r._apply()
+    assert r.state == "off"
+
+
+def test_games_are_offered_through_softtube(paired, monkeypatch, tmp_path):
+    from ctrtube.routes import games
+
+    monkeypatch.setattr(games.Path, "home", lambda: tmp_path)
+    pub = tmp_path / ".deedsdice" / "publish"
+    pub.mkdir(parents=True)
+    cia = b"CIA!" * 1000
+    (pub / "ceasedesist.cia").write_bytes(cia)
+    (pub / "latest.json").write_text(json.dumps({"build": 2612051110, "version": "0.1.0", "size": len(cia),
+                                                  "sha256": hashlib.sha256(cia).hexdigest(), "url": "/ceasedesist.cia"}))
+    listing = paired.get("/games").json()["games"]
+    assert [g["key"] for g in listing] == ["deedsdice"]
+    g = listing[0]
+    assert g["title"] == "000400000CEA5E00" and g["build"] == 2612051110 and g["url"] == "/games/deedsdice/file"
+    part = paired.get(g["url"], headers={"Range": "bytes=4-7"})
+    assert part.status_code == 206 and part.content == b"CIA!"
+    (pub / "latest.json").write_text(json.dumps({"build": 1, "size": 5, "sha256": "0" * 64, "url": "/ceasedesist.cia"}))
+    assert paired.get("/games").json()["games"] == []  # a size that doesn't match: being published, not offered
+    assert paired.get("/games/other/file").status_code == 404

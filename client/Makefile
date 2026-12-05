@@ -12,7 +12,7 @@ endif
 TOPDIR ?= $(CURDIR)
 include $(DEVKITARM)/3ds_rules
 
-APP_VERSION		:=	0.11.2
+APP_VERSION		:=	0.12.0
 # Set by tools/build.ps1 (yyMMddHHmm); the self-updater compares it.
 APP_BUILD		?=	0
 APP_TITLE		:=	SoftTube
@@ -38,7 +38,8 @@ CFLAGS	:=	-g -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers
 			-ffunction-sections -fno-strict-aliasing \
 			$(ARCH)
 
-CFLAGS	+=	$(INCLUDE) -D__3DS__ -DAPP_VERSION=\"$(APP_VERSION)\" -DAPP_BUILD=$(APP_BUILD)u -std=gnu11
+BEACON_URL	?=
+CFLAGS	+=	$(INCLUDE) -D__3DS__ -DAPP_VERSION=\"$(APP_VERSION)\" -DAPP_BUILD=$(APP_BUILD)u -DBEACON_URL=\"$(BEACON_URL)\" -std=gnu11
 
 CXXFLAGS	:= $(CFLAGS) -fno-rtti -fno-exceptions -std=gnu++11
 

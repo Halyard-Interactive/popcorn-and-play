@@ -6,7 +6,7 @@
   .\tools\build.ps1 cia        # ctrtube.cia as well; installed apps pick it up as an update
   .\tools\build.ps1 clean
 #>
-param([string]$Target = "all")
+param([string]$Target = "all", [switch]$NoBeacon)
 $ErrorActionPreference = "Stop"
 
 $root = Split-Path -Parent $PSScriptRoot
@@ -35,6 +35,13 @@ $client = '/' + $client.Substring(0, 1).ToLower() + $client.Substring(2)
 $makerom = ((Get-ChildItem "$root\tools\bin\makerom" -Recurse -Filter makerom.exe -ErrorAction SilentlyContinue | Select-Object -First 1).FullName) -replace '\\', '/'
 $banner = ((Get-ChildItem "$root\tools\bin\bannertool" -Recurse -Filter bannertool.exe -ErrorAction SilentlyContinue | Select-Object -First 1).FullName) -replace '\\', '/'
 $extra = " APP_BUILD=$build"
+# Where the 3DS looks up this PC's internet address when it's away from home (server/ctrtube/beacon.py).
+# Kept outside the repo; builds for sharing leave it out with -NoBeacon.
+$beaconFile = Join-Path $env:USERPROFILE ".config\softtube\beacon_url.txt"
+if (-not $NoBeacon -and (Test-Path $beaconFile)) {
+  $beacon = (Get-Content $beaconFile -Raw).Trim()
+  if ($beacon -match '^https://gist\.githubusercontent\.com/[\w.-]+/[0-9a-f]+/raw/softtube\.json$') { $extra += " BEACON_URL='$beacon'" }
+}
 if ($makerom) { $extra += " MAKEROM='$makerom'" }
 if ($banner) { $extra += " BANNERTOOL='$banner'" }
 

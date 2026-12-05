@@ -11,6 +11,7 @@
 #include "core/devsync.h"
 #include "core/log.h"
 #include "core/prof.h"
+#include "core/offline.h"
 #include "core/sfx.h"
 #include "core/watchdog.h"
 #include "ui/ambient.h"
@@ -115,9 +116,17 @@ typedef struct {
     bool ok;
     bool via_remote;    // the address that answered
     char remote[136];   // the server's internet address, as it reports it
+    char beacon[200];   // where it writes that address (reported at home)
+    char look_up[200];  // asked: the gist to read when neither address answers
+    char found[136];    // ...and the new address it gave, if that answered
     bool paired;
     ServerInfo info;
 } HealthJob;
+
+#ifndef BEACON_URL
+#define BEACON_URL ""
+#endif
+static float s_next_lookup;  // the gist is read at most once a minute
 
 static bool s_health_busy;
 static float s_next_health;
@@ -144,6 +153,25 @@ static void health_run(void* arg, NetCtx* net) {
         j->ok = net_get_at(net, true, "/health", &r, 9000);
         j->via_remote = true;
     }
+    // Away from home and the internet address changed (the PC's tunnel restarted): the PC writes the
+    // new one into a gist; read it, and try there.
+    if (!j->ok && j->look_up[0]) {
+        HttpResp g;
+        if (net_get_public(net, j->look_up, &g, 10000)) {
+            cJSON* gj = cJSON_ParseWithLength(g.data, g.len);
+            const cJSON* a = cJSON_GetObjectItemCaseSensitive(gj, "softtube");
+            if (cJSON_IsString(a) && strncmp(a->valuestring, "https://", 8) == 0 && strlen(a->valuestring) < sizeof j->found) {
+                net_set_remote(a->valuestring);
+                http_resp_free(&r);
+                j->ok = net_get_at(net, true, "/health", &r, 9000);
+                j->via_remote = true;
+                if (j->ok) snprintf(j->found, sizeof j->found, "%s", a->valuestring);
+                log_printf("health: the address gist points at the PC's tunnel; %s", j->ok ? "it answered" : "no answer there yet");
+            }
+            cJSON_Delete(gj);
+        }
+        http_resp_free(&g);
+    }
     if (j->ok) {
         cJSON* root = cJSON_ParseWithLength(r.data, r.len);
         const cJSON* name = cJSON_GetObjectItemCaseSensitive(root, "name");
@@ -156,6 +184,8 @@ static void health_run(void* arg, NetCtx* net) {
             j->paired = j->info.paired;
             const cJSON* rem = cJSON_GetObjectItemCaseSensitive(root, "remote");
             if (cJSON_IsString(rem) && rem->valuestring) snprintf(j->remote, sizeof j->remote, "%s", rem->valuestring);
+            const cJSON* bc = cJSON_GetObjectItemCaseSensitive(root, "beacon");
+            if (cJSON_IsString(bc) && bc->valuestring) snprintf(j->beacon, sizeof j->beacon, "%s", bc->valuestring);
             const cJSON* k = cJSON_GetObjectItemCaseSensitive(root, "remote_kind");
             if (cJSON_IsString(k) && k->valuestring) snprintf(j->info.remote_kind, sizeof j->info.remote_kind, "%s", k->valuestring);
             k = cJSON_GetObjectItemCaseSensitive(root, "remote_state");
@@ -233,6 +263,15 @@ static void health_done(void* arg) {
     if (j->ok) {
         bool switched = j->via_remote != net_using_remote();
         net_use_remote(j->via_remote);
+        if (j->found[0] && strcmp(j->found, g_config.remote) != 0) {  // found again through the gist
+            snprintf(g_config.remote, sizeof g_config.remote, "%s", j->found);
+            config_save_async();
+            app_toast("Found your PC over the internet", ui_ic_server_idx, TH_POSITIVE);
+        }
+        if (!j->via_remote && j->beacon[0] && strcmp(j->beacon, g_config.beacon) != 0) {
+            snprintf(g_config.beacon, sizeof g_config.beacon, "%s", j->beacon);
+            config_save_async();
+        }
         // At home the server tells a paired 3DS its internet address (or that it has none).
         if (!j->via_remote && j->paired &&
             (strcmp(j->remote, g_config.remote) != 0 || strcmp(j->info.remote_kind, g_config.remote_kind) != 0)) {
@@ -273,6 +312,11 @@ void app_check_server(void) {
     HealthJob* j = calloc(1, sizeof *j);
     if (!j) return;
     s_health_busy = true;
+    // Not answering lately: this check may read the address gist too (at most once a minute).
+    if (g_server.checked && !g_server.online && g_time >= s_next_lookup) {
+        snprintf(j->look_up, sizeof j->look_up, "%s", g_config.beacon[0] ? g_config.beacon : BEACON_URL);
+        s_next_lookup = g_time + 60.0f;
+    }
     if (!job_submit(Q_API, health_run, health_done, j)) {
         s_health_busy = false;
         free(j);
@@ -429,6 +473,9 @@ void app_init(void) {
 }
 
 void app_update(const Input* in, float dt) {
+    char dl_msg[96];
+    if (offline_take_toast(dl_msg, sizeof dl_msg)) app_toast(dl_msg, ui_ic_download_idx, TH_POSITIVE);
+    if (update_take_note(dl_msg, sizeof dl_msg)) app_toast(dl_msg, ui_ic_refresh_idx, TH_POSITIVE);
     spring_step(&s_switch, dt);
     if (s_prev && s_switch.x > 0.98f && spring_settled(&s_switch, 0.01f)) {
         if (s_prev->leave) s_prev->leave();

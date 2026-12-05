@@ -12,6 +12,7 @@
 #include "../../core/config.h"
 #include "../../core/watchdog.h"
 #include "../../core/feed.h"
+#include "../../core/offline.h"
 #include "../../core/log.h"
 #include "../../core/quality.h"
 #include "../../core/sfx.h"
@@ -57,7 +58,7 @@
 #define BACK_H 45
 #define HERO_SLOTS 6
 
-enum { TAB_SUBS, TAB_SEARCH, TAB_LATER, TAB_HISTORY, TAB_N };
+enum { TAB_SUBS, TAB_SEARCH, TAB_LATER, TAB_HISTORY, TAB_DOWNLOADS, TAB_N };
 
 typedef struct {
     VideoItem v;
@@ -120,7 +121,18 @@ static int s_born_k;  // stagger of rows arriving together
 static bool s_dragging_list;
 static bool s_prepared;
 
-static const int TAB_ICONS[TAB_N] = {ui_ic_subs_idx, ui_ic_search_idx, ui_ic_later_idx, ui_ic_history_idx};
+static const int TAB_ICONS[TAB_N] = {ui_ic_subs_idx, ui_ic_search_idx, ui_ic_later_idx, ui_ic_history_idx,
+                                     ui_ic_download_idx};
+
+// Downloads: the list as last built (state, quality per row), what each row says, the card's space.
+static OffItem s_dl[MAX_ITEMS];
+static char s_dl_meta[MAX_ITEMS][72];
+static unsigned s_dl_rev = ~0u;
+static Label s_dl_space;
+static C2D_TextBuf s_dl_buf;
+static char s_del_id[16];  // X once on a download: press again to delete
+static float s_del_at;
+static bool s_off_switched;  // started with no connection: went to Downloads once
 
 #define L (&s_lists[s_tab])
 
@@ -129,6 +141,14 @@ static float list_top(int tab) { return LIST_TOP + (tab == TAB_SEARCH ? SEARCH_H
 // ---- rows -----------------------------------------------------------------------------------------
 
 static void make_row_labels(List* l, Row* r) {
+    if (l == &s_lists[TAB_DOWNLOADS]) {
+        int i = (int)(r - l->rows);
+        float tw = BOT_W - (12 + THUMB_W + 10) - 14;
+        label_make(&r->title, l->buf, F_HEAD, r->v.title[0] ? r->v.title : "Getting the details", tw, 2);
+        label_make(&r->meta, l->buf, F_META, i >= 0 && i < MAX_ITEMS ? s_dl_meta[i] : "", tw, 1);
+        r->labeled = true;
+        return;
+    }
     char meta[160], age[32], dur[16];
     format_age((int64_t)time(NULL), r->v.published, age, sizeof age);
     format_duration(r->v.duration, dur, sizeof dur);
@@ -310,8 +330,66 @@ static void feed_done(void* arg) {
     free(j);
 }
 
+static void size_text(u64 bytes, char* out, size_t cap) {
+    if (bytes >= 1000ull * 1024 * 1024) snprintf(out, cap, "%.1f GB", (double)bytes / (1024.0 * 1024 * 1024));
+    else snprintf(out, cap, "%llu MB", (unsigned long long)((bytes + (1 << 19)) >> 20));
+}
+
+static void load_downloads(void) {
+    List* l = &s_lists[TAB_DOWNLOADS];
+    static VideoItem vids[MAX_ITEMS];
+    int n = offline_list(s_dl, MAX_ITEMS);
+    for (int i = 0; i < n; i++) {
+        const OffItem* d = &s_dl[i];
+        vids[i] = d->v;
+        char size[24], dur[16];
+        size_text(d->size, size, sizeof size);
+        format_duration(d->v.duration, dur, sizeof dur);
+        int pct = (int)(d->progress * 100.0f + 0.5f);
+        switch (d->state) {
+            case OFF_SAVED:
+                snprintf(s_dl_meta[i], sizeof s_dl_meta[i], "%s \xC2\xB7 %s%s%s", offline_quality_name(d->quality), size,
+                         dur[0] ? " \xC2\xB7 " : "", dur);
+                break;
+            case OFF_COPYING: snprintf(s_dl_meta[i], sizeof s_dl_meta[i], "Saving to the SD card \xC2\xB7 %d%%", pct); break;
+            case OFF_READY:
+                snprintf(s_dl_meta[i], sizeof s_dl_meta[i], "%s", d->error[0] ? d->error : "Ready on your PC, copying soon");
+                break;
+            case OFF_CONVERTING:
+                snprintf(s_dl_meta[i], sizeof s_dl_meta[i], "Getting it ready on your PC \xC2\xB7 %d%%", pct);
+                break;
+            case OFF_QUEUED: snprintf(s_dl_meta[i], sizeof s_dl_meta[i], "Waiting its turn on your PC"); break;
+            default:
+                snprintf(s_dl_meta[i], sizeof s_dl_meta[i], "%s", d->error[0] ? d->error : "Couldn't download this video");
+                break;
+        }
+    }
+    FeedPage page = {vids, n, -1, false, false};
+    set_rows(l, &page);
+    l->loaded = true;
+    l->loading = l->refreshing = false;
+    l->next_page = -1;
+    l->error[0] = 0;
+    update_scroll_range(l, TAB_DOWNLOADS);
+    s_dl_rev = offline_rev();
+    // The card's space, for the header.
+    u64 freeb, total, used;
+    offline_storage(&freeb, &total, &used);
+    char a[24], b[24], line[64];
+    size_text(freeb, a, sizeof a);
+    size_text(used, b, sizeof b);
+    snprintf(line, sizeof line, "%s used \xC2\xB7 %s free", b, a);
+    C2D_TextBufClear(s_dl_buf);
+    label_make(&s_dl_space, s_dl_buf, F_SMALL, line, 180, 1);
+}
+
 static void load_page(int tab, int page, bool refresh) {
     List* l = &s_lists[tab];
+    if (tab == TAB_DOWNLOADS) {
+        load_downloads();
+        if (refresh) offline_poke();
+        return;
+    }
     if (l->loading) return;
     if (tab == TAB_SEARCH && !s_query_text[0]) return;
     FeedJob* j = calloc(1, sizeof *j);
@@ -539,6 +617,10 @@ static void hero_select(int item) {
 
 static void warm_tick(void) {
     if (!s_warm_id[0] || g_time < s_warm_at) return;
+    if (s_tab == TAB_DOWNLOADS) {
+        s_warm_id[0] = 0;
+        return;
+    }
     const char* quality = player_pick_quality();
     // Playback+: the video's details and first segment are fetched now, so Play starts from memory.
     if (player_prepare(s_warm_id, quality)) {
@@ -640,14 +722,16 @@ static void draw_hero_layer(int k, float alpha) {
 // ---- labels ---------------------------------------------------------------------------------------
 
 static void build_static_labels(void) {
-    static const char* names[TAB_N] = {"Subscriptions", "Search", "Watch Later", "History"};
-    static const char* short_names[TAB_N] = {"Subs", "Search", "Later", "History"};
-    static const char* empty_t[TAB_N] = {"No videos yet", "Search YouTube", "Nothing saved yet", "Nothing watched yet"};
+    static const char* names[TAB_N] = {"Subscriptions", "Search", "Watch Later", "History", "Downloads"};
+    static const char* short_names[TAB_N] = {"Subs", "Search", "Later", "History", "Downloads"};
+    static const char* empty_t[TAB_N] = {"No videos yet", "Search YouTube", "Nothing saved yet", "Nothing watched yet",
+                                         "No downloads yet"};
     static const char* empty_s[TAB_N] = {
         "New uploads from your channels show up here.",
         "Press Y or tap the search bar to find videos.",
         "Press X on a video, or Later in the player, to save it here.",
         "Videos you play show up here and pick up where you left off.",
+        "In the player, press Download to watch a video with no internet.",
     };
     C2D_TextBufClear(s_static_buf);
     for (int i = 0; i < TAB_N; i++) {
@@ -725,8 +809,46 @@ static void switch_tab(int t) {
 static void open_selected(void) {
     List* l = L;
     if (l->count == 0) return;
+    if (s_tab == TAB_DOWNLOADS) {
+        const OffItem* d = &s_dl[l->sel];
+        if (d->state != OFF_SAVED) {
+            sfx_play(SFX_ERROR);
+            app_toast(d->state == OFF_FAILED ? "This one failed: press X to remove it" : "Not saved yet: it plays once it's here",
+                      ui_ic_download_idx, TH_CAUTION);
+            return;
+        }
+        sfx_play(SFX_SELECT);
+        player_screen_open_offline(&l->rows[l->sel].v, d->quality);
+        return;
+    }
     sfx_play(SFX_SELECT);
     player_screen_open(&l->rows[l->sel].v);
+}
+
+// X on a download: press twice to delete it (from the card, and the PC's list).
+static void delete_download(void) {
+    List* l = &s_lists[TAB_DOWNLOADS];
+    if (l->count == 0) return;
+    const OffItem* d = &s_dl[l->sel];
+    if (strcmp(s_del_id, d->v.id) != 0 || g_time - s_del_at > 3.0f) {
+        snprintf(s_del_id, sizeof s_del_id, "%s", d->v.id);
+        s_del_at = g_time;
+        sfx_play(SFX_MOVE);
+        app_toast(d->state == OFF_SAVED ? "Press X again to delete this download" : "Press X again to stop this download",
+                  ui_ic_trash_idx, TH_CAUTION);
+        return;
+    }
+    s_del_id[0] = 0;
+    // Playing it right now (in the corner, or paused)? Stop first: its file is in use.
+    if (player_info()->offline && strcmp(player_info()->id, d->v.id) == 0) {
+        if (player_mini_active()) player_mini_stop();
+        else player_close();
+    }
+    sfx_play(SFX_CLOSE);
+    app_toast(d->state == OFF_SAVED ? "Download deleted" : "Download stopped", ui_ic_check_idx, acc());
+    offline_delete(d->v.id, d->quality);
+    load_downloads();
+    if (l->count > 0) hero_select(l->sel);
 }
 
 static int dir_from_input(const Input* in) {
@@ -791,7 +913,18 @@ static void update(const Input* in, float dt) {
             open_selected();
         }
     }
-    if (in->down & KEY_X) x_action();
+    if (in->down & KEY_X) {
+        if (s_tab == TAB_DOWNLOADS) delete_download();
+        else x_action();
+    }
+    // The Downloads list follows the card and the PC (copy progress, new ones, removed ones).
+    if (offline_rev() != s_dl_rev) load_downloads();
+    // Started (or lost the connection) with downloads on the card: show them, once.
+    if (!s_off_switched && g_server.checked && !g_server.online && offline_saved_count() > 0) {
+        s_off_switched = true;
+        if (s_tab != TAB_DOWNLOADS) switch_tab(TAB_DOWNLOADS);
+        app_toast("No connection: your downloads still play", ui_ic_download_idx, acc());
+    }
 
     warm_tick();
     flick_tick(in);
@@ -970,7 +1103,14 @@ static void draw_list(int tab, float ox, float alpha) {
         if (t->state == THUMB_READY) draw_image_rounded(thumb_image(t), tx, ty, THUMB_W, THUMB_H, TH_RADIUS_SM, fade_in(t));
         else draw_skeleton(tx, ty, THUMB_W, THUMB_H, TH_RADIUS_SM, g_time);
         const Row* r = &l->rows[i];
-        if (r->v.position > 0 && r->v.duration > 0) {  // watched this far
+        if (tab == TAB_DOWNLOADS && s_dl[i].state != OFF_SAVED) {  // on its way: how far
+            float k = s_dl[i].state == OFF_QUEUED ? 0.0f : fminf(1.0f, fmaxf(0.0f, s_dl[i].progress));
+            draw_rrect(tx, ty, THUMB_W, THUMB_H, TH_RADIUS_SM, 0x66000000u);
+            draw_icon(s_dl[i].state == OFF_FAILED ? ui_ic_alert_idx : ui_ic_download_idx, tx + THUMB_W * 0.5f - 9,
+                      ty + THUMB_H * 0.5f - 12, 18, s_dl[i].state == OFF_FAILED ? TH_CAUTION : TH_MEDIA_LABEL);
+            draw_rect(tx + 4, ty + THUMB_H - 5, THUMB_W - 8, 3, 0x80000000u);
+            draw_rect(tx + 4, ty + THUMB_H - 5, (THUMB_W - 8) * k, 3, acc());
+        } else if (r->v.position > 0 && r->v.duration > 0) {  // watched this far
             float k = fminf(1.0f, (float)r->v.position / r->v.duration);
             draw_rect(tx + 4, ty + THUMB_H - 5, THUMB_W - 8, 3, 0x80000000u);
             draw_rect(tx + 4, ty + THUMB_H - 5, (THUMB_W - 8) * k, 3, acc());
@@ -1016,6 +1156,11 @@ static void draw_header(void) {
     draw_set_alpha(old * p);
     label_draw(&s_tab_title[s_tab], 14, 9, TH_LABEL);
     draw_set_alpha(old);
+    if (s_tab == TAB_DOWNLOADS && s_dl_space.valid) {
+        draw_set_alpha(old * p);
+        label_draw_right(&s_dl_space, BOT_W - 14, 15, TH_LABEL_SECONDARY);
+        draw_set_alpha(old);
+    }
     float pull = scroller_overscroll_top(&l->scroll);
     if (l->refreshing && l->loading) {
         draw_spinner(BOT_W - 22, 20, 6, g_time, TH_LABEL_SECONDARY);
@@ -1054,7 +1199,11 @@ static void draw_hints_bar(void) {
     Hint h[7];
     int n = 0;
     bool offline = g_server.checked && !g_server.online;
-    if (l->count > 0) {
+    if (l->count > 0 && s_tab == TAB_DOWNLOADS) {
+        if (s_dl[l->sel].state == OFF_SAVED) h[n++] = (Hint){BTN_A, BTN_NONE, "Play"};
+        h[n++] = (Hint){BTN_X, BTN_NONE, s_dl[l->sel].state == OFF_SAVED ? "Delete" : "Stop"};
+        h[n++] = (Hint){BTN_Y, BTN_NONE, "Search"};
+    } else if (l->count > 0) {
         h[n++] = (Hint){BTN_A, BTN_NONE, "Play"};
         h[n++] = (Hint){BTN_X, BTN_NONE, s_tab == TAB_LATER || s_tab == TAB_HISTORY ? "Remove" : "Watch later"};
         h[n++] = (Hint){BTN_Y, BTN_NONE, s_tab == TAB_SEARCH ? "New search" : "Search"};
@@ -1134,7 +1283,8 @@ void home_prepare(void) {
         scroller_init(&l->scroll, BOT_H);
         spring_init(&l->hl, 0.0f, TH_SPRING_SNAPPY);
     }
-    s_static_buf = C2D_TextBufNew(2400);
+    s_static_buf = C2D_TextBufNew(2600);
+    s_dl_buf = C2D_TextBufNew(96);
     s_query_buf = C2D_TextBufNew(160);
     s_hero_buf[0] = C2D_TextBufNew(256);
     s_hero_buf[1] = C2D_TextBufNew(256);
@@ -1155,6 +1305,7 @@ static void enter(void) {
     // to may have changed these lists.
     s_lists[TAB_HISTORY].loaded = false;
     s_lists[TAB_LATER].loaded = false;
+    load_downloads();  // where you stopped in a download may have changed
     load_page(TAB_SUBS, 0, false);
     if (s_tab == TAB_HISTORY || s_tab == TAB_LATER) load_page(s_tab, 0, false);
 }

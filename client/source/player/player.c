@@ -14,6 +14,7 @@
 #include "../core/cts.h"
 #include "../core/log.h"
 #include "../core/net.h"
+#include "../core/offline.h"
 #include "../core/sfx.h"
 #include "sync.h"
 
@@ -108,6 +109,8 @@ static struct {
     int prep_seg_n;
     float prep_seg_ms;
     bool prep_wait;  // ...or it's still on its way: the loader waits for it rather than asking again
+    bool local;           // a download from the SD card: segments come from local_dir, no server
+    char local_dir[96];
     char stop_sid[24];
     float stop_pos;
 
@@ -340,6 +343,7 @@ static bool do_open(NetCtx* net, const char* id, const char* quality, float t, u
         in->audio_kbps = (int)num(cJSON_GetObjectItemCaseSensitive(root, "audio"), "kbps");
         in->audio_only = in->vis_w <= 0 || strcmp(in->quality, "audio") == 0;
         if (in->audio_only && P.audio_on) P.audio_rate = P.sync.nominal;  // no picture to keep pace with
+        in->offline = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(root, "offline"));
         parse_extras(root, in);
         P.extras_pending = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(root, "extras_pending"));
         s_t_answer = svcGetSystemTick();
@@ -438,6 +442,72 @@ static bool seg_keep(void* data, size_t len, int n, unsigned gen, float ms, bool
     return kept;
 }
 
+// Downloads: the pack and its index, open on the loader thread for the download playing.
+static FILE* s_lfile;
+static char s_ldir[96];
+static u32* s_lindex;  // offset, length per segment
+static int s_lcount;
+
+static void local_close(void) {
+    if (s_lfile) fclose(s_lfile);
+    s_lfile = NULL;
+    free(s_lindex);
+    s_lindex = NULL;
+    s_lcount = 0;
+    s_ldir[0] = 0;
+}
+
+static bool local_open(const char* dir) {
+    if (s_lfile && strcmp(dir, s_ldir) == 0) return true;
+    local_close();
+    char path[128];
+    snprintf(path, sizeof path, "%s/index.bin", dir);
+    FILE* f = fopen(path, "rb");
+    if (!f) return false;
+    fseek(f, 0, SEEK_END);
+    long n = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    if (n >= 8 && n < 4 * 1024 * 1024 && (s_lindex = malloc((size_t)n)) != NULL && fread(s_lindex, 1, (size_t)n, f) == (size_t)n)
+        s_lcount = (int)(n / 8);
+    fclose(f);
+    snprintf(path, sizeof path, "%s/video.ctp", dir);
+    s_lfile = s_lcount ? fopen(path, "rb") : NULL;
+    if (!s_lfile) {
+        local_close();
+        return false;
+    }
+    snprintf(s_ldir, sizeof s_ldir, "%s", dir);
+    return true;
+}
+
+static void local_segment(const char* dir, int n, unsigned gen, int* fails) {
+    if (!local_open(dir)) {
+        LightLock_Lock(&P.mx);
+        if (gen == P.gen) set_error("This download is damaged. Delete it and download it again");
+        LightLock_Unlock(&P.mx);
+        return;
+    }
+    if (n < 0 || n >= s_lcount) {  // past the end
+        LightLock_Lock(&P.mx);
+        if (gen == P.gen) P.eof = true;
+        LightLock_Unlock(&P.mx);
+        return;
+    }
+    u32 off = s_lindex[n * 2], len = s_lindex[n * 2 + 1];
+    void* data = len > 0 && len < 8 * 1024 * 1024 ? malloc(len) : NULL;
+    u64 t0 = svcGetSystemTick();
+    bool ok = data && fseek(s_lfile, (long)off, SEEK_SET) == 0 && fread(data, 1, len, s_lfile) == len;
+    float ms = (float)((svcGetSystemTick() - t0) / CPU_TICKS_PER_MSEC);
+    bool broken = !ok;
+    if (ok && seg_keep(data, len, n, gen, ms, &broken)) data = NULL;
+    free(data);
+    if (broken && ++*fails > 3) {
+        LightLock_Lock(&P.mx);
+        if (gen == P.gen) set_error("This download is damaged. Delete it and download it again");
+        LightLock_Unlock(&P.mx);
+    }
+}
+
 static void loader_thread(void* arg) {
     (void)arg;
     NetCtx* net = net_ctx_new();
@@ -478,11 +548,19 @@ static void loader_thread(void* arg) {
         }
         bool prep_wait = open && P.prep_wait;
         if (open) P.prep_wait = false;
+        bool local = P.local;
+        char local_dir[96];
+        snprintf(local_dir, sizeof local_dir, "%s", P.local_dir);
+        if (!local && s_lfile && !open) {  // not playing a download: let go of its file (it may be deleted)
+            LightLock_Unlock(&P.mx);
+            local_close();
+            LightLock_Lock(&P.mx);
+        }
         P.open_pending = false;
         PlayerState state = P.state;
         int ahead = P.info.audio_only ? AHEAD_AUDIO_MS : g_config.playback_plus ? AHEAD_PLUS_MS : AHEAD_MS;
         if (P.info.audio_only && g_config.playback_plus) ahead = AHEAD_AUDIO_MS * 2;
-        bool want = sid[0] && !P.eof && P.seg_count < seg_cap() && state >= PL_BUFFERING && state <= PL_PAUSED &&
+        bool want = (sid[0] || P.local) && !P.eof && P.seg_count < seg_cap() && state >= PL_BUFFERING && state <= PL_PAUSED &&
                     P.loaded_until - (P.clock ? P.media_now : P.resume_media) < ahead;
         int n = P.next_seg;
         float pos = (float)((P.clock ? P.media_now : P.resume_media) / 1000.0);
@@ -516,7 +594,9 @@ static void loader_thread(void* arg) {
         if (open) {
             fails = 0;
             bool opened = do_open(net, id, quality, open_t, gen, open_mode, prep_json, prep_json_len);
-            if (opened && prep_json) {
+            if (opened && prep_json && local) {
+                log_printf("play: %s from the SD card", id);
+            } else if (opened && prep_json) {
                 // Started from what was got ready: the first segment is already here, so the
                 // decoders start now. Then the server counts the play (history, YouTube).
                 bool broken = false;
@@ -538,6 +618,10 @@ static void loader_thread(void* arg) {
             next_progress = now_s + PROGRESS_EVERY;
             continue;
         }
+        if (local && state == PL_PLAYING && now_s >= next_progress) {  // a download: where you are, on the card
+            next_progress = now_s + PROGRESS_EVERY;
+            offline_save_position(id[0] ? id : P.info.id, quality, pos);
+        }
         if (sid[0] && state == PL_PLAYING && now_s >= next_progress) {
             next_progress = now_s + PROGRESS_EVERY;
             char path[96];
@@ -551,6 +635,10 @@ static void loader_thread(void* arg) {
             continue;
         }
 
+        if (local) {  // a download: the segment from the card
+            local_segment(local_dir, n, gen, &fails);
+            continue;
+        }
         char path[64];
         snprintf(path, sizeof path, "/stream/%s/%d", sid, n);
         HttpResp r;
@@ -1245,8 +1333,47 @@ static void reset_playback_locked(void) {
     if (P.audio_on) ndspChnSetPaused(AUDIO_CH, true);
 }
 
+static void leave_local(void) {  // UI thread: a download being left keeps its place
+    if (!P.local || !P.info.id[0]) return;
+    double ms = P.clock ? P.media_now : P.resume_media;
+    float pos = (float)(ms / 1000.0);
+    if (P.info.duration > 0 && pos > P.info.duration - 10) pos = 0;  // finished: from the start next time
+    offline_save_position(P.info.id, P.info.quality, pos);
+}
+
+static void open_any(const char* video_id, const char* title, const char* channel, const char* quality, float start_s,
+                     const char* local_dir, char* local_json, size_t local_len);
+
 void player_open(const char* video_id, const char* title, const char* channel, const char* quality, float start_s) {
-    crumb("play: open %s (%s)", video_id, quality ? quality : "std");
+    open_any(video_id, title, channel, quality, start_s, NULL, NULL, 0);
+}
+
+bool player_open_offline(const char* dir, const char* video_id, const char* title, const char* channel,
+                         const char* quality) {
+    char path[128];
+    snprintf(path, sizeof path, "%s/info.json", dir);
+    FILE* f = fopen(path, "rb");
+    if (!f) return false;
+    fseek(f, 0, SEEK_END);
+    long n = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    char* json = n > 0 && n < 256 * 1024 ? malloc((size_t)n + 1) : NULL;
+    bool ok = json && fread(json, 1, (size_t)n, f) == (size_t)n;
+    fclose(f);
+    if (!ok) {
+        free(json);
+        return false;
+    }
+    json[n] = 0;
+    float at = offline_position(video_id, quality);
+    open_any(video_id, title, channel, quality, at > 0 ? at : -1, dir, json, (size_t)n);
+    return true;
+}
+
+static void open_any(const char* video_id, const char* title, const char* channel, const char* quality, float start_s,
+                     const char* local_dir, char* local_json, size_t local_len) {
+    crumb("play: open %s (%s)%s", video_id, quality ? quality : "std", local_dir ? " from the card" : "");
+    leave_local();
     s_t_open = svcGetSystemTick();
     s_t_answer = s_t_segment = 0;
     s_timing_logged = false;
@@ -1255,7 +1382,11 @@ void player_open(const char* video_id, const char* title, const char* channel, c
     size_t pjl = 0, psl = 0;
     int psn = 0;
     float pms = 0;
-    int took = prep_take(video_id, quality ? quality : "std", &pj, &pjl, &ps, &psl, &psn, &pms);
+    int took = local_dir ? PREP_TAKE_NONE : prep_take(video_id, quality ? quality : "std", &pj, &pjl, &ps, &psl, &psn, &pms);
+    if (local_dir) {  // a download: its info.json stands in for the server's answer
+        pj = local_json;
+        pjl = local_len;
+    }
     if (took == PREP_TAKE_GOT && start_s >= 0) {  // asked to start somewhere else: its first segment is no use
         free(ps);
         ps = NULL;
@@ -1270,6 +1401,8 @@ void player_open(const char* video_id, const char* title, const char* channel, c
     P.prep_seg_n = psn;
     P.prep_seg_ms = pms;
     P.prep_wait = took == PREP_TAKE_WAIT;
+    P.local = local_dir != NULL;
+    snprintf(P.local_dir, sizeof P.local_dir, "%s", local_dir ? local_dir : "");
     if (P.sid[0]) {
         P.stop_pending = true;
         snprintf(P.stop_sid, sizeof P.stop_sid, "%s", P.sid);
@@ -1302,6 +1435,7 @@ void player_open(const char* video_id, const char* title, const char* channel, c
 }
 
 void player_switch_quality(const char* quality) {
+    if (P.local) return;  // a download comes in the quality it was saved in
     LightLock_Lock(&P.mx);
     if ((!P.sid[0] && !P.open_pending) || !P.info.ready || P.state == PL_ERROR) {
         LightLock_Unlock(&P.mx);
@@ -1330,6 +1464,7 @@ void player_switch_quality(const char* quality) {
 bool player_switching(void) { return P.switching; }
 
 void player_close(void) {
+    leave_local();
     LightLock_Lock(&P.mx);
     if (P.sid[0]) {
         P.stop_pending = true;

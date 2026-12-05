@@ -25,10 +25,11 @@ import threading
 import time
 from pathlib import Path
 
-from . import db
+from . import beacon, db
 from .config import settings
 
 KINDS = ("off", "tailscale", "cf_quick", "cf_token")
+RETRY_FIRST, RETRY_MAX = 120, 3600  # seconds: after a failure, try again after 2 min, then 4, 8 ... at most an hour
 NO_WINDOW = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
 
 
@@ -72,6 +73,9 @@ class Remote:
         self.step = ""  # what the one-click setup is doing, for the dashboard
         self._proc: subprocess.Popen | None = None
         self._lock = threading.Lock()
+        self._retry: threading.Timer | None = None
+        self._wait = RETRY_FIRST
+        self._gen = 0  # bumps on every (re)start: a stale watcher or retry does nothing
 
     # -- settings, kept in the database ----------------------------------------------------------
 
@@ -143,6 +147,11 @@ class Remote:
 
     def _apply(self) -> None:
         with self._lock:
+            self._gen += 1
+            gen = self._gen
+            if self._retry:
+                self._retry.cancel()
+                self._retry = None
             self._stop_locked()
             cfg = self.saved()
             self.kind = cfg["kind"]
@@ -166,11 +175,46 @@ class Remote:
                         self.error = "Enter the address you gave the tunnel in Cloudflare"
                 if self.url:
                     self.state = "on"
+                    self._wait = RETRY_FIRST
                     db.kv_set("remote_url", self.url)
+                    beacon.publish(self.url)  # a 3DS away from home finds the new address there
+                    if self._proc:
+                        threading.Thread(target=self._watch, args=(self._proc, gen), daemon=True).start()
             except Exception as e:  # noqa: BLE001 - shown to the user as is
                 self.state = "error"
                 self.error = str(e)
                 print(f"[remote] {self.kind}: {e}", flush=True)
+                self._schedule_retry_locked(gen)
+
+    def _schedule_retry_locked(self, gen: int) -> None:
+        """Try again later, waiting longer each time (Cloudflare turns quick tunnels away for a while
+        when asked too often)."""
+        if self.kind == "off":
+            return
+        wait = self._wait
+        self._wait = min(RETRY_MAX, self._wait * 2)
+        self.error = f"{self.error} (trying again in {max(1, wait // 60)} min)"
+        print(f"[remote] trying again in {wait // 60} min", flush=True)
+
+        def again() -> None:
+            if gen == self._gen:
+                self._apply()
+
+        self._retry = threading.Timer(wait, again)
+        self._retry.daemon = True
+        self._retry.start()
+
+    def _watch(self, proc: subprocess.Popen, gen: int) -> None:
+        """A tunnel that stops (the network dropped, Cloudflare restarted it) is started again."""
+        proc.wait()
+        if gen != self._gen or self.kind == "off":
+            return
+        print("[remote] the tunnel stopped; starting it again", flush=True)
+        with self._lock:
+            if gen != self._gen:
+                return
+            self.state, self.error, self.url = "error", "The tunnel stopped", ""
+            self._schedule_retry_locked(gen)
 
     def _start_tailscale(self) -> None:
         exe = tailscale_exe()
@@ -206,11 +250,15 @@ class Remote:
             return
         deadline = time.time() + 40
         assert self._proc.stderr is not None
+        busy = False
         while time.time() < deadline:
             line = self._proc.stderr.readline()
+            if "429" in line or "Tunnelstore" in line:
+                busy = True
             if not line:
                 if self._proc.poll() is not None:
-                    raise RuntimeError("cloudflared stopped. Is this PC online?")
+                    raise RuntimeError("Cloudflare is turning new tunnels away for a while" if busy
+                                       else "cloudflared stopped. Is this PC online?")
                 continue
             m = re.search(r"https://[\w-]+\.trycloudflare\.com", line)
             if m:
@@ -241,6 +289,10 @@ class Remote:
 
     def stop(self) -> None:
         with self._lock:
+            self._gen += 1
+            if self._retry:
+                self._retry.cancel()
+                self._retry = None
             self._stop_locked()
             self.state = "off"
 

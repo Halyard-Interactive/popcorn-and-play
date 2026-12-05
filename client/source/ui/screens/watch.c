@@ -30,6 +30,7 @@
 #include "../anim.h"
 #include "../draw.h"
 #include "../ambient.h"
+#include "../../core/offline.h"
 #include "../backdrop.h"
 #include "../hints.h"
 #include "../scroll.h"
@@ -60,7 +61,7 @@
 #define QROW 26.0f  // a row of the quality sheet
 
 enum { TAB_PLAYING, TAB_DETAILS, TAB_NEXT, TAB_N };
-enum { ACT_LIKE, ACT_LATER, ACT_QUALITY, ACT_N };
+enum { ACT_LIKE, ACT_LATER, ACT_DOWNLOAD, ACT_QUALITY, ACT_N };
 enum { C_BACK = 100, C_PLAY, C_REW, C_FWD, C_SUB, C_TAB0 = 200, C_DEBUG = 300, C_AUTOPLAY, C_CHAPTER0 = 400, C_NEXT0 = 500 };
 
 // SponsorBlock's own colours (ABGR), per category in config.h order.
@@ -135,6 +136,15 @@ static bool s_wake_touch;   // the touch that woke it: ignored until it lifts
 
 // The quality sheet: SELECT or the Quality button opens it; A picks, B closes.
 static bool s_qsheet;
+// The Download sheet: which quality to save the video in (its size), and the card's space.
+#define DL_N 5
+static const char* DL_KEYS[DL_N] = {"ultra", "high", "std", "low", "audio"};
+static bool s_dsheet;
+static int s_dpick;
+static Spring s_dshow, s_dhl;
+static Label s_dname[DL_N], s_dnote[DL_N], s_dtitle, s_dspace;
+static C2D_TextBuf s_dbuf;
+static unsigned s_dl_rev_seen = ~0u;
 static int s_qpick;
 static Spring s_qshow, s_qhl;
 static Label s_qname[QUALITY_COUNT], s_qnote[QUALITY_COUNT], s_qtitle, s_switching;
@@ -369,7 +379,84 @@ static void set_quality(int q) {
     s_last_secs = -1;
 }
 
-static void cycle_quality(void) { qsheet_open(); }
+static void cycle_quality(void) {
+    if (player_info()->offline) {  // a download comes in the quality it was saved in
+        sfx_play(SFX_ERROR);
+        app_toast("Downloads play in the quality they were saved in", ui_ic_download_idx, acc());
+        return;
+    }
+    qsheet_open();
+}
+
+static void dsheet_build(void) {
+    if (!s_dbuf) s_dbuf = C2D_TextBufNew(640);
+    C2D_TextBufClear(s_dbuf);
+    float dur = player_info()->duration > 0 ? player_info()->duration : (float)s_item.duration;
+    for (int i = 0; i < DL_N; i++) {
+        u64 b = offline_estimate(dur, DL_KEYS[i]);
+        char note[40];
+        if (dur <= 0) snprintf(note, sizeof note, "%s", "");
+        else if (b >= 1000ull * 1024 * 1024) snprintf(note, sizeof note, "about %.1f GB", (double)b / (1024.0 * 1024 * 1024));
+        else snprintf(note, sizeof note, "about %llu MB", (unsigned long long)((b + (1 << 19)) >> 20));
+        label_make(&s_dname[i], s_dbuf, F_BODY, offline_quality_name(DL_KEYS[i]), 140, 1);
+        label_make(&s_dnote[i], s_dbuf, F_META, note, 130, 1);
+    }
+    label_make(&s_dtitle, s_dbuf, F_HEAD, "Download to watch with no internet", 280, 1);
+    u64 freeb, total, used;
+    offline_storage(&freeb, &total, &used);
+    char space[64];
+    if (freeb >= 1000ull * 1024 * 1024) snprintf(space, sizeof space, "%.1f GB free on the SD card", (double)freeb / (1024.0 * 1024 * 1024));
+    else snprintf(space, sizeof space, "%llu MB free on the SD card", (unsigned long long)(freeb >> 20));
+    label_make(&s_dspace, s_dbuf, F_META, space, 280, 1);
+}
+
+static void dsheet_open(void) {
+    const PlayerInfo* in = player_info();
+    if (!in->ready) return;
+    if (in->offline) {
+        sfx_play(SFX_ERROR);
+        app_toast("This is the download: it plays with no internet", ui_ic_download_idx, acc());
+        return;
+    }
+    OffState ds;
+    float dp;
+    char dq[8];
+    if (offline_state(in->id, &ds, &dp, dq, sizeof dq) && ds != OFF_FAILED) {
+        sfx_play(SFX_SELECT);
+        app_toast(ds == OFF_SAVED ? "Already downloaded: find it in Downloads" : "Downloading: follow it in Downloads",
+                  ui_ic_download_idx, acc());
+        return;
+    }
+    dsheet_build();
+    // Start on the quality closest to the one being watched (Ultra+ downloads as Ultra).
+    const char* now = in->quality;
+    s_dpick = 2;
+    for (int i = 0; i < DL_N; i++)
+        if (strcmp(now, DL_KEYS[i]) == 0) s_dpick = i;
+    if (strcmp(now, "ultraplus") == 0) s_dpick = 0;
+    s_dsheet = true;
+    spring_init(&s_dhl, (float)s_dpick, TH_SPRING_SNAPPY);
+    spring_init(&s_dshow, 0.0f, TH_SPRING_SMOOTH);
+    spring_to(&s_dshow, 1.0f);
+    spring_kick(&s_act_pop[ACT_DOWNLOAD], 7.0f);
+    sfx_play(SFX_OPEN);
+}
+
+static void dsheet_pick(int i) {
+    s_dsheet = false;
+    const PlayerInfo* in = player_info();
+    VideoItem v = s_item;
+    snprintf(v.id, sizeof v.id, "%s", in->id[0] ? in->id : s_item.id);
+    if (in->title[0]) snprintf(v.title, sizeof v.title, "%s", in->title);
+    if (in->channel[0]) snprintf(v.channel, sizeof v.channel, "%s", in->channel);
+    if (in->duration > 0) v.duration = (int)in->duration;
+    offline_request(&v, DL_KEYS[i]);
+    sfx_play(SFX_SELECT);
+    char msg[96];
+    snprintf(msg, sizeof msg, "Downloading in %s: it shows in Downloads", offline_quality_name(DL_KEYS[i]));
+    app_toast(msg, ui_ic_download_idx, TH_POSITIVE);
+    s_labels_for_info = false;
+}
 
 static void toggle_debug(void) {
     g_config.stats_nerds = !g_config.stats_nerds;
@@ -487,7 +574,20 @@ static void build_labels(void) {
     float aw = (BOT_W - 16 - (visible_actions() - 1) * 6) / (float)visible_actions() - 6;
     label_make(&s_act[ACT_LATER], s_buf, F_SMALL, in->saved ? "Saved" : "Later", aw, 1);
     label_make(&s_act[ACT_LIKE], s_buf, F_SMALL, strcmp(in->like, "LIKE") == 0 ? "Liked" : "Like", aw, 1);
-    label_make(&s_act[ACT_QUALITY], s_buf, F_SMALL, QUALITY[g_config.quality].name, aw, 1);
+    label_make(&s_act[ACT_QUALITY], s_buf, F_SMALL, in->offline ? offline_quality_name(in->quality) : QUALITY[g_config.quality].name,
+               aw, 1);
+    {
+        OffState ds;
+        float dp = 0;
+        char dq[8], dl[24] = "Download";
+        if (in->offline) snprintf(dl, sizeof dl, "On the card");
+        else if (offline_state(in->id[0] ? in->id : s_item.id, &ds, &dp, dq, sizeof dq)) {
+            if (ds == OFF_SAVED) snprintf(dl, sizeof dl, "Downloaded");
+            else if (ds == OFF_COPYING || ds == OFF_CONVERTING) snprintf(dl, sizeof dl, "Saving %d%%", (int)(dp * 100.0f + 0.5f));
+            else if (ds == OFF_QUEUED || ds == OFF_READY) snprintf(dl, sizeof dl, "Saving");
+        }
+        label_make(&s_act[ACT_DOWNLOAD], s_buf, F_SMALL, dl, aw, 1);
+    }
     label_make(&s_sub, s_buf, F_SMALL, in->subscribed ? "Subscribed" : "Subscribe", SUB_W - 10, 1);
     char t[16];
     snprintf(t, sizeof t, "%d", g_config.skip_short);
@@ -823,6 +923,7 @@ static void press(int c) {
         case ACT_LIKE: toggle_like(); break;
         case ACT_LATER: toggle_later(); break;
         case ACT_QUALITY: cycle_quality(); break;
+        case ACT_DOWNLOAD: dsheet_open(); break;
         default: break;
     }
 }
@@ -902,6 +1003,42 @@ static void update(const Input* in, float dt) {
     art_tick();
     prof_mark("player screen: picture");
 
+    spring_step(&s_dshow, dt);
+    spring_step(&s_dhl, dt);
+    if (offline_rev() != s_dl_rev_seen) {  // the Download button says how far it is
+        s_dl_rev_seen = offline_rev();
+        s_labels_for_info = false;
+    }
+    if (s_dsheet) {
+        int dir = (in->down & (KEY_DUP | KEY_CPAD_UP)) ? -1 : (in->down & (KEY_DDOWN | KEY_CPAD_DOWN)) ? 1 : 0;
+        if (dir && s_dpick + dir >= 0 && s_dpick + dir < DL_N) {
+            s_dpick += dir;
+            spring_to(&s_dhl, (float)s_dpick);
+            sfx_play(SFX_MOVE);
+        }
+        if (in->down & KEY_A) dsheet_pick(s_dpick);
+        else if (in->down & KEY_B) {
+            s_dsheet = false;
+            sfx_play(SFX_CLOSE);
+        } else if (in->touch_ended && in->moved < 10) {
+            float top = BOT_H - 30 - DL_N * QROW;
+            int i = (int)((in->ty - top) / QROW);
+            if (in->ty >= top && i >= 0 && i < DL_N) {
+                if (i == s_dpick) dsheet_pick(i);
+                else {
+                    s_dpick = i;
+                    spring_to(&s_dhl, (float)i);
+                    sfx_play(SFX_MOVE);
+                }
+            } else if (in->ty < top - 40) {
+                s_dsheet = false;
+                sfx_play(SFX_CLOSE);
+            }
+        }
+        if (!s_labels_for_info && player_info()->ready) build_labels();
+        build_time_labels();
+        return;
+    }
     spring_step(&s_qshow, dt);
     spring_step(&s_qhl, dt);
     if (s_qsheet) {
@@ -1407,9 +1544,12 @@ static void draw_playing(float ox) {
 
     // Actions
     bool liked = strcmp(in->like, "LIKE") == 0;
+    char dq[8];
+    bool downloaded = in->offline || offline_find(in->id, dq, sizeof dq);
     const int icons[ACT_N] = {liked ? ui_ic_like_on_idx : ui_ic_like_idx,
-                              in->saved ? ui_ic_bookmark_on_idx : ui_ic_bookmark_idx, ui_ic_settings_idx};
-    const bool on[ACT_N] = {liked, in->saved, false};
+                              in->saved ? ui_ic_bookmark_on_idx : ui_ic_bookmark_idx,
+                              downloaded ? ui_ic_check_idx : ui_ic_download_idx, ui_ic_settings_idx};
+    const bool on[ACT_N] = {liked, in->saved, downloaded, false};
     for (int slot = 0; slot < visible_actions(); slot++) {
         int a = action_at_slot(slot);
         float ax, aw;
@@ -1553,6 +1693,27 @@ static void draw_bottom(void) {
             draw_set_alpha(old2);
         }
     }
+    if (s_dsheet || s_dshow.x > 0.02f) {
+        float a = fminf(1.0f, fmaxf(0.0f, s_dshow.x));
+        if (!s_dsheet) a = 0;
+        if (a > 0.01f) {
+            float old2 = draw_alpha();
+            draw_set_alpha(old2 * a);
+            draw_rect(0, 0, BOT_W, BOT_H, TH_SCRIM);
+            float top = BOT_H - 30 - DL_N * QROW;
+            float sy = (1.0f - a) * 20.0f;
+            draw_glass(10, top - 34 + sy, BOT_W - 20, DL_N * QROW + 58, TH_RADIUS_LG, GLASS_THICK);
+            label_draw(&s_dtitle, 24, top - 28 + sy, TH_GLASS_LABEL);
+            draw_rrect(16, top + s_dhl.x * QROW + sy, BOT_W - 32, QROW - 2, 10, TH_FILL_SELECTED);
+            for (int i = 0; i < DL_N; i++) {
+                float y = top + i * QROW + sy;
+                label_draw(&s_dname[i], 28, y + (QROW - 2 - s_dname[i].h) * 0.5f, TH_GLASS_LABEL);
+                label_draw_right(&s_dnote[i], BOT_W - 28, y + (QROW - 2 - s_dnote[i].h) * 0.5f, TH_GLASS_LABEL_SECONDARY);
+            }
+            label_draw(&s_dspace, 28, top + DL_N * QROW + 4 + sy, TH_GLASS_LABEL_SECONDARY);
+            draw_set_alpha(old2);
+        }
+    }
     if (N.count > 0 && s_tab != TAB_NEXT) draw_circle(TABS_X + tw * 2.5f + s_tab_label[2].w * 0.5f + 6, TABS_Y + 8, 2.5f, acc());
     if (s_dim > 0.004f) draw_rect(0, 0, BOT_W, BOT_H, (u32)(s_dim * DIM_ALPHA) << 24);
 }
@@ -1660,8 +1821,39 @@ bool player_mini_hit(float x, float y, float bar_y) {
 
 // ---- lifecycle -------------------------------------------------------------------------------------
 
+static void screen_reset_for(const VideoItem* v);
+
+void player_screen_open_offline(const VideoItem* v, const char* quality) {
+    char dir[128];
+    offline_dir(v->id, quality, dir, sizeof dir);
+    screen_reset_for(v);
+    if (!player_open_offline(dir, v->id, v->title, v->channel, quality)) {
+        app_toast("This download is damaged: delete it and download it again", ui_ic_alert_idx, TH_CAUTION);
+        return;
+    }
+    if (app_current_screen() == &SCREEN_PLAYER) {
+        build_labels();
+        woke();
+    } else {
+        app_set_screen(&SCREEN_PLAYER);
+    }
+}
+
 void player_screen_open(const VideoItem* v) {
+    screen_reset_for(v);
+    player_open(v->id, v->title, v->channel, pick_quality(), -1);
+    prof_mark("opening a video: player");
+    if (app_current_screen() == &SCREEN_PLAYER) {  // from Up next: same screen, new video
+        build_labels();
+        woke();
+    } else {
+        app_set_screen(&SCREEN_PLAYER);
+    }
+}
+
+static void screen_reset_for(const VideoItem* v) {
     s_minimized = false;
+    s_dsheet = false;
     s_qsheet = false;
     s_switch_text[0] = 0;
     s_item = *v;
@@ -1684,14 +1876,6 @@ void player_screen_open(const VideoItem* v) {
     if (s_next_buf) next_reset();
     prof_mark("opening a video: reset");
     amb_restart();
-    player_open(v->id, v->title, v->channel, pick_quality(), -1);
-    prof_mark("opening a video: player");
-    if (app_current_screen() == &SCREEN_PLAYER) {  // from Up next: same screen, new video
-        build_labels();
-        woke();
-    } else {
-        app_set_screen(&SCREEN_PLAYER);
-    }
 }
 
 static void enter(void) {

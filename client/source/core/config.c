@@ -78,6 +78,7 @@ void config_load(void) {
     copy_json_str(g_config.token, sizeof g_config.token, root, "token");
     copy_json_str(g_config.remote, sizeof g_config.remote, root, "remote");
     copy_json_str(g_config.remote_kind, sizeof g_config.remote_kind, root, "remote_kind");
+    copy_json_str(g_config.beacon, sizeof g_config.beacon, root, "beacon");
     const cJSON* port = cJSON_GetObjectItemCaseSensitive(root, "port");
     if (cJSON_IsNumber(port) && port->valueint > 0 && port->valueint < 65536) g_config.port = port->valueint;
     const cJSON* stats = cJSON_GetObjectItemCaseSensitive(root, "show_stats");
@@ -124,6 +125,7 @@ static char* serialize(void) {
     cJSON_AddStringToObject(root, "token", g_config.token);
     cJSON_AddStringToObject(root, "remote", g_config.remote);
     cJSON_AddStringToObject(root, "remote_kind", g_config.remote_kind);
+    cJSON_AddStringToObject(root, "beacon", g_config.beacon);
     cJSON_AddBoolToObject(root, "show_stats", g_config.show_stats);
     cJSON_AddBoolToObject(root, "sound_on", g_config.sound_on);
     cJSON_AddNumberToObject(root, "sound_volume", g_config.sound_volume);

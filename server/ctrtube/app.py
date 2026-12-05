@@ -8,10 +8,10 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from starlette.middleware.gzip import GZipMiddleware
 
-from . import db, transcode
+from . import db, offline, transcode
 from .remote import remote
 from .config import settings
-from .routes import account, admin, core, debug, device, dl, feed, library, play, thumb, update
+from .routes import account, admin, core, debug, device, dl, feed, games, library, offline as offline_routes, play, thumb, update
 
 
 @asynccontextmanager
@@ -23,7 +23,9 @@ async def lifespan(app: FastAPI):
         settings.cache_cap_bytes = int(float(cap) * 1024**3)
     remote.apply()
     janitor = asyncio.ensure_future(transcode.janitor())
+    converter = asyncio.ensure_future(offline.worker())
     yield
+    converter.cancel()
     janitor.cancel()
     transcode.stop_all()
     remote.stop()
@@ -49,7 +51,7 @@ class ListGZip:
 def create_app() -> FastAPI:
     # No interactive API docs: with remote access on, this server faces the internet.
     app = FastAPI(title="SoftTube Server", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
-    for module in (account, admin, core, debug, device, dl, feed, library, play, thumb, update):
+    for module in (account, admin, core, debug, device, dl, feed, games, library, offline_routes, play, thumb, update):
         app.include_router(module.router)
     app.add_middleware(ListGZip)
     return app

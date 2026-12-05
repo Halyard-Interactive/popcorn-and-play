@@ -54,6 +54,18 @@ MIGRATIONS: list[str] = [
     ALTER TABLE devices ADD COLUMN pending TEXT;
     ALTER TABLE history ADD COLUMN synced INTEGER NOT NULL DEFAULT 0;
     """,
+    # 5: downloads for watching with no connection (see offline.py)
+    """
+    CREATE TABLE offline (
+        video_id TEXT NOT NULL, quality TEXT NOT NULL,
+        title TEXT NOT NULL DEFAULT '', channel TEXT NOT NULL DEFAULT '', duration REAL NOT NULL DEFAULT 0,
+        state TEXT NOT NULL, progress REAL NOT NULL DEFAULT 0, size INTEGER NOT NULL DEFAULT 0,
+        error TEXT NOT NULL DEFAULT '', requested_by INTEGER NOT NULL DEFAULT 0,
+        saved_on TEXT NOT NULL DEFAULT '', remove INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
+        PRIMARY KEY (video_id, quality)
+    );
+    """,
 ]
 
 _lock = threading.Lock()

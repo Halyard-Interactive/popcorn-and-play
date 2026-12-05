@@ -18,7 +18,7 @@ from pathlib import Path
 from fastapi import APIRouter, Body, Depends, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response
 
-from .. import __version__, autostart, db, devices, installer, library, pairing, tools, transcode
+from .. import __version__, autostart, db, devices, installer, library, offline, pairing, tools, transcode
 from ..config import FROZEN, client_dir, settings
 from ..netinfo import from_this_pc, lan_ips
 from ..account import AccountError, account
@@ -251,6 +251,47 @@ async def rename_device(rowid: int, body: dict = Body(...)) -> dict:
     with db.connect() as con:
         con.execute("UPDATE devices SET name = ? WHERE rowid = ?", (name, rowid))
     return {"name": name}
+
+
+@router.get("/admin/api/offline", dependencies=guard)
+async def offline_list() -> dict:
+    """Downloads for watching with no connection: every one, which 3DS has it, and each 3DS's card."""
+    devs = {d["id"]: d["name"] for d in _devices()}
+    items = [{**it, "saved_on": [{"id": d, "name": devs.get(d, "A 3DS no longer paired")} for d in it["saved_on"]]}
+             for it in offline.items()]  # fmt: skip
+    return {"items": items, "qualities": list(offline.QUALITIES), "kbps": offline.KBPS,
+            "devices": [{"id": d, "name": n, "storage": offline.storage(d)} for d, n in devs.items()]}  # fmt: skip
+
+
+@router.get("/admin/api/thumb/{video_id}", dependencies=guard)
+async def admin_thumb(video_id: str) -> Response:
+    """A video's picture for the dashboard, through this server (cached here, works with no extra lookups)."""
+    from .. import thumbsvc
+
+    if not thumbsvc.valid_id(video_id):
+        raise HTTPException(status_code=404)
+    try:
+        data = await thumbsvc._source(video_id, 320, 180)
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(status_code=404) from e
+    return Response(data, media_type="image/jpeg", headers={"Cache-Control": "max-age=86400"})
+
+
+@router.post("/admin/api/offline", dependencies=guard)
+async def offline_add(body: dict = Body(...)) -> dict:
+    video_id = offline.parse_video(str(body.get("video", "")))
+    quality = str(body.get("quality", "std"))
+    if not video_id:
+        raise HTTPException(status_code=422, detail="Paste a YouTube link or a video id")
+    if quality not in offline.QUALITIES:
+        raise HTTPException(status_code=422, detail="Pick a quality")
+    return offline.request(video_id, quality, 0)
+
+
+@router.post("/admin/api/offline/{video_id}/{quality}/remove", dependencies=guard)
+async def offline_remove(video_id: str, quality: str) -> dict:
+    offline.remove_everywhere(video_id, quality)
+    return {"ok": True}
 
 
 @router.post("/admin/api/devices/{rowid}/remove", dependencies=guard)

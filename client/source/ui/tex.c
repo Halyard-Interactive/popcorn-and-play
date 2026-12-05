@@ -1,5 +1,7 @@
 #include "tex.h"
 
+#include "../core/offline.h"
+
 #include <3ds.h>
 #include <dirent.h>
 #include <stdio.h>
@@ -219,6 +221,16 @@ static void batch_run(void* arg, NetCtx* net) {
         if (read_file(path, &j->blob[i], &j->len[i])) {
             from_sd++;
             continue;
+        }
+        // A download keeps its own pictures (so lists and the player show them with no connection).
+        char q[8];
+        if (offline_find(r->id, q, sizeof q)) {
+            snprintf(path, sizeof path, OFFLINE_DIR "/%s_%s/%s_%dx%d%s_" CACHE_TAG ".ctx", r->id, q, r->id, r->w, r->h,
+                     r->blur ? "b" : "");
+            if (read_file(path, &j->blob[i], &j->len[i])) {
+                from_sd++;
+                continue;
+            }
         }
         at += (size_t)snprintf(url + at, sizeof url - at, "%s%s.%d.%d.%d", want ? "," : "", r->id, r->w, r->h,
                                r->blur ? 1 : 0);

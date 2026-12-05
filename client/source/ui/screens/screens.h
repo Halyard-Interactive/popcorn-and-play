@@ -15,6 +15,8 @@ void home_prepare(void);
 void setup_open_pairing(void);
 // Play a video (from any list).
 void player_screen_open(const VideoItem* v);
+// A download from the SD card (plays with no connection).
+void player_screen_open_offline(const VideoItem* v, const char* quality);
 // After B in the player the video keeps playing: a small picture on the top screen (every
 // screen) and a Now playing bar on Home.
 bool player_mini_active(void);

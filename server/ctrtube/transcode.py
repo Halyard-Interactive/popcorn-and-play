@@ -59,6 +59,14 @@ PROFILES = {
     # text come out as clean as the screen can show; 60 fps when the video has it.
     "ultraplus": Profile(crf=18, maxrate=2_600_000, fps_cap=60, abr=160, src_h=1080, sharpen=0.5, preset="medium"),
     "audio": Profile(crf=0, maxrate=0, fps_cap=0, abr=128, audio_only=True),
+    # Downloads (offline.py): converted once with no one waiting, so a slower preset gets a better
+    # picture for the same size. Ultra comes from the 1080p version (as Ultra+ does when streaming)
+    # at Ultra's size: as sharp as the screen shows, without Ultra+'s bigger files.
+    "dl-audio": Profile(crf=0, maxrate=0, fps_cap=0, abr=128, audio_only=True),
+    "dl-low": Profile(crf=29, maxrate=380_000, fps_cap=24, abr=96, preset="slow"),
+    "dl-std": Profile(crf=25, maxrate=700_000, fps_cap=30, abr=128, preset="slow"),
+    "dl-high": Profile(crf=21, maxrate=1_300_000, fps_cap=30, abr=160, src_h=720, sharpen=0.45, preset="slow"),
+    "dl-ultra": Profile(crf=20, maxrate=1_900_000, fps_cap=60, abr=160, src_h=1080, sharpen=0.5, preset="slow"),
 }
 
 

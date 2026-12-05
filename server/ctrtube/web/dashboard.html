@@ -52,6 +52,20 @@ p { margin: 6px 0 0; }
 @keyframes rise { from { opacity: 0; transform: translateY(10px); } }
 @keyframes fade { from { opacity: 0; } }
 .row { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 11px 0; border-top: 1px solid var(--sep); }
+.dladd { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin: 4px 0 12px; }
+.dladd input { flex: 1 1 260px; }
+.seg { display: inline-flex; gap: 4px; padding: 3px; border-radius: 99px; background: var(--fill3); }
+.seg button { background: transparent; box-shadow: none; color: var(--label2); padding: 6px 11px; font-weight: 600; font-size: 13px; }
+.seg button.on { background: var(--accent-fill); color: #fff; }
+.dlrow { display: flex; gap: 14px; align-items: center; padding: 10px 0; border-top: 1px solid var(--sep); }
+.dlrow img { width: 112px; aspect-ratio: 16 / 9; border-radius: 10px; object-fit: cover; flex: none; background: var(--fill3); }
+.dlrow .t { flex: 1; min-width: 0; }
+.dlrow .t b { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dlrow progress { margin-top: 6px; max-width: 260px; display: block; }
+.dlspace { display: flex; gap: 18px; flex-wrap: wrap; margin-bottom: 6px; }
+.dlspace span { font-size: 13px; color: var(--label2); }
+.dlspace i { display: block; width: 180px; height: 6px; border-radius: 6px; background: var(--fill3); margin-top: 5px; overflow: hidden; font-style: normal; }
+.dlspace i b { display: block; height: 100%; background: var(--accent-fill); }
 .row:first-child { border-top: 0; }
 .kv { display: grid; grid-template-columns: 140px 1fr; gap: 6px 14px; margin-top: 10px; font-size: 14px; }
 .kv dt { color: var(--label3); } .kv dd { margin: 0; word-break: break-word; }
@@ -228,6 +242,13 @@ button.link:hover { filter: none; text-decoration: underline; }
     <section class="card wide" id="devCard" hidden>
       <div class="head"><h2>Your 3DS</h2><span class="muted">Click one to see what it watched and change its settings</span></div>
       <div class="devices" id="devices"></div>
+    </section>
+    <section class="card wide" id="dlCard">
+      <div class="head"><h2>Downloads</h2><span class="muted">Videos saved on a 3DS to watch with no internet</span></div>
+      <div class="dladd"><input type="text" id="dlLink" placeholder="Paste a YouTube link" autocomplete="off">
+        <span class="seg" id="dlQ"></span><button id="dlAdd">Download</button></div>
+      <div class="dlspace" id="dlSpace"></div>
+      <div id="dlList"></div>
     </section>
     <section class="card"><div class="head"><h2>YouTube account</h2></div><div id="acct"></div></section>
     <section class="card"><div class="head"><h2>Watch away from home</h2></div><div id="remote"></div></section>
@@ -455,7 +476,41 @@ function render() {
   const missing = !S.tools.ffmpeg || !S.tools.deno;
   $("state").className = "pill " + (missing ? "warn" : "ok"); $("state").textContent = missing ? "Needs helpers" : "Running";
 }
+// ---- downloads (offline.py): what each 3DS saved, what's on its way, the SD cards' space ----
+let DL = null, dlQuality = "ultra";
+const DL_Q = [["ultra", "Ultra"], ["high", "High"], ["std", "Standard"], ["low", "Data saver"], ["audio", "Audio only"]];
+const DL_NAME = Object.fromEntries(DL_Q);
+function renderDownloads() {
+  if (!DL) return;
+  setHTML($("dlQ"), DL_Q.map(([k, n]) => `<button data-dlq="${k}" class="${k === dlQuality ? "on" : ""}">${n}</button>`).join(""));
+  setHTML($("dlSpace"), DL.devices.filter((d) => d.storage).map((d) => {
+    const st = d.storage, used = st.total - st.free;
+    return `<span>${esc(d.name)}: ${mb(st.free)} free of ${mb(st.total)}, downloads ${mb(st.used)}
+      <i><b style="width:${Math.round(100 * used / Math.max(1, st.total))}%"></b></i></span>`;
+  }).join(""));
+  if (!DL.items.length) { setHTML($("dlList"), `<p class="muted">Nothing downloaded yet. Paste a link above, or press Download in the player on the 3DS.</p>`); return; }
+  setHTML($("dlList"), DL.items.map((it) => {
+    const on = it.saved_on.map((d) => esc(d.name)).join(", ");
+    const pct = Math.round(it.progress * 100);
+    let state = "", bar = "";
+    if (it.remove) state = "Removing from the 3DS the next time it's on";
+    else if (it.state === "queued") state = "Waiting its turn on this PC";
+    else if (it.state === "converting") { state = `Getting it ready: ${pct}%`; bar = `<progress value="${pct}" max="100"></progress>`; }
+    else if (it.state === "ready") state = "Ready. The 3DS copies it the next time SoftTube is open";
+    else if (it.state === "saved") state = on ? `On ${on}` : "Saved";
+    else if (it.state === "failed") state = esc(it.error || "Couldn't convert this video");
+    const size = it.size ? mb(it.size) : it.estimate ? "about " + mb(it.estimate) : "";
+    const label = it.state === "saved" || it.state === "converting" || it.state === "queued" ? "Remove" : "Remove";
+    return `<div class="dlrow"><img src="/admin/api/thumb/${encodeURIComponent(it.id)}" alt="" loading="lazy">
+      <div class="t"><b title="${esc(it.title)}">${esc(it.title || it.id)}</b>
+      <span class="muted">${esc(it.channel)}${it.channel ? " · " : ""}${DL_NAME[it.quality] || it.quality}${size ? " · " + size : ""}${it.duration ? " · " + clock(it.duration) : ""}</span>
+      <div class="muted">${state}</div>${bar}</div>
+      <button class="quiet" data-dlremove="${esc(it.id)}" data-q="${esc(it.quality)}" ${it.remove ? "disabled" : ""}>${label}</button></div>`;
+  }).join(""));
+}
+
 async function refresh() {
+  try { DL = await api("offline"); renderDownloads(); } catch (e) { /* the rest still shows */ }
   try { S = await api("status"); render(); if (openDev) await loadDevice(openDev, true); }
   catch (e) { $("state").className = "pill bad"; $("state").textContent = "Not reachable"; }
 }
@@ -671,6 +726,17 @@ document.addEventListener("click", async (e) => {
     else if (b.id === "remoteOff") { await api("remote", { kind: "off" }); toast("Remote access off"); await refresh(); }
     else if (b.id === "clearCache") { const j = await api("cache/clear", {}); toast("Freed " + mb(j.freed)); await refresh(); }
     else if (b.id === "openData") await api("open-data", {});
+    else if (b.dataset.dlq) { dlQuality = b.dataset.dlq; renderDownloads(); }
+    else if (b.id === "dlAdd") {
+      const link = $("dlLink").value.trim();
+      if (!link) { toast("Paste a YouTube link first"); return; }
+      b.disabled = true; await api("offline", { video: link, quality: dlQuality }); b.disabled = false;
+      $("dlLink").value = ""; toast(`Downloading in ${DL_NAME[dlQuality]}. The 3DS copies it the next time SoftTube is open`); await refresh();
+    }
+    else if (b.dataset.dlremove) {
+      if (!confirm("Remove this download? Any 3DS that has it deletes it the next time it's on.")) return;
+      await api(`offline/${b.dataset.dlremove}/${b.dataset.q}/remove`, {}); toast("Removed"); await refresh();
+    }
     else if (b.id === "ytdlp") { b.disabled = true; b.textContent = "Checking..."; const j = await api("ytdlp/update", {}); toast(j.message); b.disabled = false; b.textContent = "Check now"; await refresh(); }
   } catch (err) { toast(err.message); b.disabled = false; }
 });

@@ -39,6 +39,11 @@ bool net_post(NetCtx* ctx, const char* path, const char* content_type, const voi
 // returns false to abort. out->data stays NULL.
 typedef bool (*NetSink)(const void* data, size_t len, void* user);
 bool net_get_stream(NetCtx* ctx, const char* path, NetSink sink, void* user, HttpResp* out, long timeout_ms);
+// The same from byte `from` on (a Range request): a copy that dropped carries on where it stopped.
+bool net_get_stream_from(NetCtx* ctx, const char* path, unsigned long long from, NetSink sink, void* user, HttpResp* out,
+                         long timeout_ms);
+// A GET to a full public address (the address gist): nothing about this 3DS is sent.
+bool net_get_public(NetCtx* ctx, const char* url, HttpResp* out, long timeout_ms);
 void http_resp_free(HttpResp* r);
 // Short human-readable reason for a failed request ("Server not reachable", ...).
 const char* net_error_text(const HttpResp* r);

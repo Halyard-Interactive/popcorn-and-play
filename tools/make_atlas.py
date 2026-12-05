@@ -199,6 +199,12 @@ def icons() -> dict[str, Image.Image]:
     p.poly([(5, 3), (15, 3), (15, 17), (10, 13.2), (5, 17)])
     out["ic_bookmark_on"] = p.done()
 
+    p = Pen()  # download: an arrow down into a tray
+    p.line((10, 2.8), (10, 12.4))
+    p.line((5.8, 8.4), (10, 12.6), (14.2, 8.4))
+    p.line((3, 12.8), (3, 16.6), (17, 16.6), (17, 12.8))
+    out["ic_download"] = p.done()
+
     p = Pen()  # stats for nerds: bars
     p.line((4, 16), (4, 11))
     p.line((10, 16), (10, 4))

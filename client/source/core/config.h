@@ -10,6 +10,7 @@ typedef struct {
     int port;          // default 8787
     char token[64];    // pairing token from the server
     char remote[136];  // the server's internet address (learned from it at home), or empty
+    char beacon[200];  // where the server writes its internet address (a gist), learned at home
     char remote_kind[12];  // ...and how it's reached: "tailscale", "cf_quick", "cf_token", or empty
     bool show_stats;   // frame-time meter on the top screen
     bool sound_on;     // UI sound effects

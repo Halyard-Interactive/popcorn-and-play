@@ -176,6 +176,30 @@ static bool perform(NetCtx* ctx, const char* path, bool post, const char* conten
     return rc == CURLE_OK && out->status >= 200 && out->status < 300;
 }
 
+bool net_get_public(NetCtx* ctx, const char* url, HttpResp* out, long timeout_ms) {
+    memset(out, 0, sizeof *out);
+    if (!ctx || strncmp(url, "https://", 8) != 0) {
+        out->curl_code = CURLE_URL_MALFORMAT;
+        return false;
+    }
+    CURL* c = ctx->curl;
+    curl_easy_reset(c);
+    curl_easy_setopt(c, CURLOPT_URL, url);
+    curl_easy_setopt(c, CURLOPT_NOSIGNAL, 1L);
+    curl_easy_setopt(c, CURLOPT_CONNECTTIMEOUT_MS, 5000L);
+    curl_easy_setopt(c, CURLOPT_TIMEOUT_MS, timeout_ms);
+    curl_easy_setopt(c, CURLOPT_USERAGENT, "SoftTube");
+    curl_easy_setopt(c, CURLOPT_FOLLOWLOCATION, 1L);
+    curl_easy_setopt(c, CURLOPT_WRITEFUNCTION, on_data);
+    curl_easy_setopt(c, CURLOPT_WRITEDATA, out);
+    tls_options(c, url);
+    CURLcode rc = curl_easy_perform(c);
+    out->curl_code = (int)rc;
+    curl_easy_getinfo(c, CURLINFO_RESPONSE_CODE, &out->status);
+    if (!out->data) out->data = calloc(1, 1);
+    return rc == CURLE_OK && out->status >= 200 && out->status < 300;
+}
+
 typedef struct {
     NetSink sink;
     void* user;
@@ -187,7 +211,8 @@ static size_t on_stream(char* ptr, size_t size, size_t nmemb, void* user) {
     return s->sink(ptr, n, s->user) ? n : 0;
 }
 
-bool net_get_stream(NetCtx* ctx, const char* path, NetSink sink, void* user, HttpResp* out, long timeout_ms) {
+bool net_get_stream_from(NetCtx* ctx, const char* path, unsigned long long from, NetSink sink, void* user, HttpResp* out,
+                         long timeout_ms) {
     memset(out, 0, sizeof *out);
     char url[320], auth[96];
     if (!ctx || !make_url(url, sizeof url, auth, sizeof auth, path, -1)) {
@@ -207,6 +232,7 @@ bool net_get_stream(NetCtx* ctx, const char* path, NetSink sink, void* user, Htt
     curl_easy_setopt(c, CURLOPT_WRITEDATA, &sc);
     curl_easy_setopt(c, CURLOPT_BUFFERSIZE, 64L * 1024L);
     curl_easy_setopt(c, CURLOPT_FAILONERROR, 1L);  // don't stream an error page into the sink
+    if (from) curl_easy_setopt(c, CURLOPT_RESUME_FROM_LARGE, (curl_off_t)from);  // carry on a copy after a drop
     tls_options(c, url);
     struct curl_slist* headers = NULL;
     if (auth[0]) headers = curl_slist_append(headers, auth);
@@ -220,6 +246,10 @@ bool net_get_stream(NetCtx* ctx, const char* path, NetSink sink, void* user, Htt
     out->ms = (float)(total * 1000.0);
     curl_slist_free_all(headers);
     return rc == CURLE_OK && out->status >= 200 && out->status < 300;
+}
+
+bool net_get_stream(NetCtx* ctx, const char* path, NetSink sink, void* user, HttpResp* out, long timeout_ms) {
+    return net_get_stream_from(ctx, path, 0, sink, user, out, timeout_ms);
 }
 
 bool net_get(NetCtx* ctx, const char* path, HttpResp* out, long timeout_ms) {

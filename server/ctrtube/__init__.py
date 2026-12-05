@@ -1,4 +1,4 @@
 """SoftTube Server: does the heavy lifting for SoftTube on the New 3DS."""
 
-__version__ = "0.11.2"
+__version__ = "0.12.0"
 API_VERSION = 1

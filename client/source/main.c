@@ -22,6 +22,7 @@
 #include "core/stats.h"
 #include "core/update.h"
 #include "core/worker.h"
+#include "core/offline.h"
 #include "player/player.h"
 #include "ui/accent.h"
 #include "ui/draw.h"
@@ -104,16 +105,47 @@ static void monkey(Input* in) {
 // A step with KEY_TOUCH touches the bottom screen at (x, y) for dur seconds, sliding to (x2, y2) if set.
 static void autopilot(Input* in) {
     static const struct { float t; u32 keys; const char* what; float x, y, x2, y2, dur; } steps[] = {
+        // A walk through the app (and the screenshots for the README): History, the player, a download.
         {8.0f, KEY_R, "tab"},
         {8.4f, KEY_R, "tab"},
-        {8.8f, KEY_R, "history (resting on the first video gets it ready)"},
-        {9.6f, KEY_A, "play while it's still being got ready"},
-        {18.0f, 0, "HOME menu (simulated)"},
-        {21.0f, 0, "back from the HOME menu (simulated)"},
-        {22.0f, KEY_A, "play again"},
-        {32.0f, 0, "HOME menu (simulated)"},
-        {32.3f, 0, "back from the HOME menu (simulated)"},
-        {32.6f, KEY_A, "play again at once"},
+        {8.8f, KEY_R, "History"},
+        {11.0f, 0, "SHOT home"},
+        {12.0f, KEY_A, "play"},
+        {18.0f, 0, "SHOT player"},
+        {19.0f, KEY_TOUCH, "Download", 160, 215},
+        {19.8f, KEY_DUP, "up"},
+        {20.3f, KEY_DUP, "up (Standard)"},
+        {21.5f, 0, "SHOT download sheet"},
+        {22.5f, KEY_A, "download in Standard"},
+        {23.3f, KEY_A, "pause"},
+        {24.2f, KEY_B, "home"},
+        {25.2f, KEY_DDOWN, "next video"},
+        {26.2f, KEY_A, "play it"},
+        {31.0f, KEY_TOUCH, "Download", 160, 215},
+        {31.8f, KEY_DUP, "up"},
+        {32.3f, KEY_DUP, "up"},
+        {32.8f, KEY_DUP, "up"},
+        {33.3f, KEY_DUP, "up (Ultra)"},
+        {34.0f, KEY_A, "download in Ultra"},
+        {34.8f, KEY_A, "pause"},
+        {35.8f, KEY_B, "home"},
+        {36.8f, KEY_TOUCH, "stop the Now playing bar", 300, 160},
+        {37.8f, KEY_R, "Downloads"},
+        {60.0f, 0, "SHOT downloads"},
+        {61.0f, KEY_SELECT, "Settings"},
+        {62.0f, KEY_DDOWN, "down"},
+        {62.3f, KEY_DDOWN, "down"},
+        {62.6f, KEY_DDOWN, "down"},
+        {62.9f, KEY_DDOWN, "down"},
+        {63.2f, KEY_DDOWN, "down"},
+        {63.5f, KEY_DDOWN, "down"},
+        {63.8f, KEY_DDOWN, "down"},
+        {64.1f, KEY_DDOWN, "down"},
+        {64.4f, KEY_DDOWN, "down"},
+        {64.7f, KEY_DDOWN, "down"},
+        {65.0f, KEY_DDOWN, "down"},
+        {66.5f, 0, "SHOT settings"},
+        {68.0f, KEY_B, "back"},
     };
     static size_t next;
     static struct { bool on, first; float t0, dur, x, y, x2, y2; } touch;
@@ -122,6 +154,8 @@ static void autopilot(Input* in) {
             float x2 = steps[next].x2 > 0 ? steps[next].x2 : steps[next].x, y2 = steps[next].y2 > 0 ? steps[next].y2 : steps[next].y;
             touch = (typeof(touch)){true, true, g_time, steps[next].dur > 0.02f ? steps[next].dur : 0.02f,
                                     steps[next].x, steps[next].y, x2, y2};
+        } else if (steps[next].keys == 0 && strncmp(steps[next].what, "SHOT", 4) == 0) {
+            shot_request();  // both screens to the server's logs/shots
         } else if (steps[next].keys == 0 && strstr(steps[next].what, "HOME")) {
             app_simulate_home(strstr(steps[next].what, "back") == NULL);
         } else {
@@ -239,6 +273,7 @@ int main(int argc, char** argv) {
     g_hw_video = report.new3ds && R_SUCCEEDED(report.mvd_init) && report.mvd_init != 1 && report.mvd_init != 2;
     if (!player_init()) log_printf("player: could not start");
     update_init();
+    offline_init();  // downloads: scans the card, then copies what the PC has ready
     app_init();
 
     char json[768];
@@ -326,6 +361,7 @@ int main(int argc, char** argv) {
     watchdog_stop();
     crumbs_clean_exit();
     app_exit();
+    offline_exit();
     player_exit();
     update_exit();
     sfx_exit();
