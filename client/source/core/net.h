@@ -15,6 +15,12 @@ typedef struct {
 typedef struct NetCtx NetCtx;
 
 bool net_global_init(void);
+// While the HOME menu (or another system applet) is up: transfers under way stop at once and new
+// ones wait until the app is back, so nothing of ours runs while the system has the console.
+void net_hold(bool hold);
+bool net_held(void);
+// What the network is doing right now, in a few words (for the HOME menu log).
+void net_activity(char* out, size_t cap);
 void net_global_exit(void);
 NetCtx* net_ctx_new(void);
 void net_ctx_free(NetCtx* ctx);
@@ -47,3 +53,5 @@ bool net_get_public(NetCtx* ctx, const char* url, HttpResp* out, long timeout_ms
 void http_resp_free(HttpResp* r);
 // Short human-readable reason for a failed request ("Server not reachable", ...).
 const char* net_error_text(const HttpResp* r);
+// The transfer was stopped for the HOME menu (net_hold): not a failure, try again later.
+bool net_stopped(const HttpResp* r);

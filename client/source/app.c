@@ -10,6 +10,7 @@
 #include "core/crumbs.h"
 #include "core/devsync.h"
 #include "core/log.h"
+#include "core/net.h"
 #include "core/prof.h"
 #include "core/offline.h"
 #include "core/sfx.h"
@@ -406,6 +407,9 @@ static void apt_hook(APT_HookType hook, void* param) {
             watchdog_pause(true);
             watchdog_home(HOME_SUSPEND, hook == APTHOOK_ONSLEEP ? "going to sleep" : keyboard ? "opening the keyboard"
                                                                                                : "going to the HOME menu");
+            // The HOME menu (or another system applet) gets the console to itself: our transfers stop
+            // and wait (a flag; nothing waits here). Sleep and the keyboard keep them.
+            if (hook == APTHOOK_ONSUSPEND && !keyboard) net_hold(true);
             // Only flags and system calls from here on: the system may already have frozen our other
             // threads (one could be holding a lock), so nothing waits on them but a short look at
             // whether they stepped away from the hardware. The pause happens after the return.
@@ -425,10 +429,14 @@ static void apt_hook(APT_HookType hook, void* param) {
         case APTHOOK_ONRESTORE:
         case APTHOOK_ONWAKEUP:
             watchdog_home(HOME_NONE, hook == APTHOOK_ONWAKEUP ? "awake again" : "back in the app");
+            net_hold(false);
             backdrop_invalidate();
             ambient_reset();
             player_screen_resume();
             watchdog_pause(false);
+            break;
+        case APTHOOK_ONEXIT:
+            net_hold(false);  // closed from the HOME menu: let the threads finish
             break;
         default: break;
     }
@@ -443,16 +451,21 @@ static void apt_last(APT_HookType hook, void* param) {
 // Around the sound library's own DSP hook: one runs just before it, one just after.
 static void dsp_before(DSP_HookType hook) {
     if (hook == DSPHOOK_ONSLEEP) watchdog_home(HOME_SOUND_GOING, "handing the sound over");
+    else if (hook == DSPHOOK_ONWAKEUP) crumbs_home("taking the sound back");
 }
 static void dsp_after(DSP_HookType hook) {
     if (hook == DSPHOOK_ONSLEEP) watchdog_home(HOME_SOUND_GONE, "sound handed over, the HOME menu is next");
+    else if (hook == DSPHOOK_ONWAKEUP) crumbs_home("sound back");
 }
 
 // Dev only (autopilot): run the app's side of going to the HOME menu and coming back, as libctru
 // would call the hooks (newest first), for emulators that have no HOME menu.
+// The sound library's own hook isn't run (it would really hand the DSP over); ours are, around it.
 void app_simulate_home(bool going) {
     apt_hook(going ? APTHOOK_ONSUSPEND : APTHOOK_ONRESTORE, NULL);
     apt_last(going ? APTHOOK_ONSUSPEND : APTHOOK_ONRESTORE, NULL);
+    dsp_before(going ? DSPHOOK_ONSLEEP : DSPHOOK_ONWAKEUP);
+    dsp_after(going ? DSPHOOK_ONSLEEP : DSPHOOK_ONWAKEUP);
 }
 
 void app_early_hooks(void) {

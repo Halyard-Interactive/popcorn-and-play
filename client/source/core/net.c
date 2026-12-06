@@ -23,6 +23,39 @@ static char s_remote[136]; // internet: https://name (a tunnel), or empty
 static bool s_use_remote;
 static char s_auth[96];
 static char s_ident[64];
+static volatile bool s_hold;      // the HOME menu is up: no transfers (see net_hold)
+static volatile int s_active;     // transfers under way
+static char s_last_path[40];      // the latest one's path, for the HOME menu log
+
+void net_hold(bool hold) { s_hold = hold; }
+bool net_held(void) { return s_hold; }
+
+void net_activity(char* out, size_t cap) {
+    snprintf(out, cap, "%d transfer%s, last %s", s_active, s_active == 1 ? "" : "s", s_last_path[0] ? s_last_path : "none");
+}
+
+// Asked about once a second during a transfer (more often while data flows): non-zero stops it.
+static int on_progress(void* user, curl_off_t dltotal, curl_off_t dlnow, curl_off_t ultotal, curl_off_t ulnow) {
+    (void)user, (void)dltotal, (void)dlnow, (void)ultotal, (void)ulnow;
+    return s_hold ? 1 : 0;
+}
+
+// Before a transfer: wait while the HOME menu is up, then set the stop check.
+static void transfer_begin(CURL* c, const char* what) {
+    while (s_hold && threadGetCurrent()) svcSleepThread(50 * 1000 * 1000);  // never the main thread (NULL)
+    curl_easy_setopt(c, CURLOPT_NOPROGRESS, 0L);
+    curl_easy_setopt(c, CURLOPT_XFERINFOFUNCTION, on_progress);
+    const char* p = strstr(what, "://");
+    p = p ? strchr(p + 3, '/') : what;
+    snprintf(s_last_path, sizeof s_last_path, "%s", p ? p : what);
+    __atomic_add_fetch(&s_active, 1, __ATOMIC_SEQ_CST);
+}
+
+static CURLcode transfer_run(CURL* c) {
+    CURLcode rc = curl_easy_perform(c);
+    __atomic_sub_fetch(&s_active, 1, __ATOMIC_SEQ_CST);
+    return rc;
+}
 
 #define CA_BUNDLE "romfs:/cacert.pem"  // Mozilla's roots (curl.se), for https tunnels
 
@@ -163,7 +196,8 @@ static bool perform(NetCtx* ctx, const char* path, bool post, const char* conten
     }
     if (headers) curl_easy_setopt(c, CURLOPT_HTTPHEADER, headers);
 
-    CURLcode rc = curl_easy_perform(c);
+    transfer_begin(c, url);
+    CURLcode rc = transfer_run(c);
     out->curl_code = (int)rc;
     curl_easy_getinfo(c, CURLINFO_RESPONSE_CODE, &out->status);
     double total = 0;
@@ -193,7 +227,8 @@ bool net_get_public(NetCtx* ctx, const char* url, HttpResp* out, long timeout_ms
     curl_easy_setopt(c, CURLOPT_WRITEFUNCTION, on_data);
     curl_easy_setopt(c, CURLOPT_WRITEDATA, out);
     tls_options(c, url);
-    CURLcode rc = curl_easy_perform(c);
+    transfer_begin(c, "(address lookup)");
+    CURLcode rc = transfer_run(c);
     out->curl_code = (int)rc;
     curl_easy_getinfo(c, CURLINFO_RESPONSE_CODE, &out->status);
     if (!out->data) out->data = calloc(1, 1);
@@ -238,7 +273,8 @@ bool net_get_stream_from(NetCtx* ctx, const char* path, unsigned long long from,
     if (auth[0]) headers = curl_slist_append(headers, auth);
     if (s_ident[0]) headers = curl_slist_append(headers, s_ident);
     if (headers) curl_easy_setopt(c, CURLOPT_HTTPHEADER, headers);
-    CURLcode rc = curl_easy_perform(c);
+    transfer_begin(c, url);
+    CURLcode rc = transfer_run(c);
     out->curl_code = (int)rc;
     curl_easy_getinfo(c, CURLINFO_RESPONSE_CODE, &out->status);
     double total = 0;
@@ -271,6 +307,8 @@ void http_resp_free(HttpResp* r) {
     r->len = 0;
 }
 
+bool net_stopped(const HttpResp* r) { return r->curl_code == CURLE_ABORTED_BY_CALLBACK; }
+
 const char* net_error_text(const HttpResp* r) {
     switch (r->curl_code) {
         case CURLE_OK:
@@ -283,6 +321,8 @@ const char* net_error_text(const HttpResp* r) {
             return "Server not reachable. Is it running?";
         case CURLE_OPERATION_TIMEDOUT:
             return "Server took too long to answer";
+        case CURLE_ABORTED_BY_CALLBACK:
+            return "Stopped for the HOME menu";
         case CURLE_SSL_CONNECT_ERROR:
         case CURLE_PEER_FAILED_VERIFICATION:
             return "Secure connection to the server failed";

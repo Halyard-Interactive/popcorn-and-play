@@ -12,6 +12,7 @@
 #include "../app.h"
 #include "../core/config.h"
 #include "../core/log.h"
+#include "../core/net.h"
 
 #define CTX_HEADER 16
 #define GC_SLOTS 512
@@ -180,6 +181,7 @@ typedef struct {
     unsigned gen[THUMB_BATCH_MAX];
     void* blob[THUMB_BATCH_MAX];
     size_t len[THUMB_BATCH_MAX];
+    bool stopped;  // stopped for the HOME menu: ask again later, not a failure
 } BatchJob;
 
 static void cache_file(const ThumbReq* r, char* out, size_t cap) {
@@ -266,6 +268,8 @@ static void batch_run(void* arg, NetCtx* net) {
                 }
                 pos += 16 + n;
             }
+        } else if (net_stopped(&resp)) {
+            j->stopped = true;
         } else {
             log_printf("thumbs: %s (HTTP %ld)", net_error_text(&resp), resp.status);
         }
@@ -288,7 +292,7 @@ static void batch_done(void* arg) {
         if (j->blob[i]) {
             queue_upload(&j->req[i], j->gen[i], j->blob[i], j->len[i]);  // takes ownership
         } else if (*j->req[i].gen == j->gen[i] && j->req[i].target->state == THUMB_LOADING) {
-            j->req[i].target->state = THUMB_FAILED;
+            j->req[i].target->state = j->stopped ? THUMB_EMPTY : THUMB_FAILED;
         }
     }
     free(j);

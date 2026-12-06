@@ -31,6 +31,7 @@ static char s_pend[8192];
 static size_t s_pend_len;
 static FS_Archive s_sd;
 static Handle s_home;  // HOME_LOG, open for the whole run
+static LightLock s_home_lock;  // the hooks and the watchdog's notes during the HOME menu both write
 static u64 s_home_off;
 
 // A lock that might be held by a thread the system has frozen (HOME menu): give up after ~10 ms
@@ -64,11 +65,22 @@ static char* read_text(const char* path, long keep) {
 }
 
 // Did the last hand-over finish (back in the app, or the app closed)? If not, its lines are news.
+// The sound coming back and notes from the HOME menu may follow, so: is any line after the last
+// "going to"/"opening" one a return?
 static bool home_finished(const char* text) {
-    const char* last = text;
-    for (const char* p = text; *p; p++)
-        if (*p == '\n' && p[1]) last = p + 1;
-    return strstr(last, "back in the app") || strstr(last, "awake again") || strstr(last, "-- clean exit");
+    bool back = false;
+    for (const char* line = text; line && *line;) {
+        const char* end = strchr(line, '\n');
+        size_t n = end ? (size_t)(end - line) : strlen(line);
+        char buf[200];
+        if (n >= sizeof buf) n = sizeof buf - 1;
+        memcpy(buf, line, n);
+        buf[n] = 0;
+        if (strstr(buf, "going to") || strstr(buf, "opening the keyboard")) back = false;
+        if (strstr(buf, "back in the app") || strstr(buf, "awake again") || strstr(buf, "-- clean exit")) back = true;
+        line = end ? end + 1 : NULL;
+    }
+    return back;
 }
 
 static void home_open(void) {
@@ -84,6 +96,7 @@ static void home_open(void) {
 void crumbs_init(void) {
     LightLock_Init(&s_lock);
     LightLock_Init(&s_flush_lock);
+    LightLock_Init(&s_home_lock);
     // What to tell the server: anything from earlier runs it never got, the last run's breadcrumbs
     // if it didn't end cleanly, and the last HOME hand-over if it never finished.
     char* older = read_text(PREV, 6000);
@@ -92,7 +105,7 @@ void crumbs_init(void) {
         free(last);
         last = NULL;
     }
-    char* home = read_text(HOME_LOG, 2000);
+    char* home = read_text(HOME_LOG, 4000);
     if (home && home_finished(home)) {
         free(home);
         home = NULL;
@@ -127,8 +140,10 @@ void crumbs_home(const char* line) {
                      (unsigned)(ms / 60000 % 60), (unsigned)(ms / 1000 % 60), (unsigned)(ms % 1000), line);
     if (n <= 0) return;
     if (n >= (int)sizeof full) n = (int)sizeof full - 1;
+    if (!lock_briefly(&s_home_lock)) return;
     u32 written = 0;
     if (R_SUCCEEDED(FSFILE_Write(s_home, &written, s_home_off, full, (u32)n, FS_WRITE_FLUSH))) s_home_off += written;
+    LightLock_Unlock(&s_home_lock);
 }
 
 void crumb(const char* fmt, ...) {

@@ -8,6 +8,7 @@
 #include "config.h"
 #include "crumbs.h"
 #include "log.h"
+#include "net.h"
 #include "prof.h"
 
 #define FREEZE_SECS 4.0
@@ -49,6 +50,7 @@ static void watch(void* arg) {
     int home_seen = HOME_NONE;
     u64 home_since = since;
     bool home_told = false;
+    int away_note = 0;  // notes written during this stay in the HOME menu
     while (!s_quit) {
         svcSleepThread(250LL * 1000 * 1000);
         u64 now = svcGetSystemTick();
@@ -63,6 +65,22 @@ static void watch(void* arg) {
         if (step > HOME_NONE && step < done && !home_told && (double)(now - home_since) / SYSCLOCK_ARM11 > 8.0) {
             home_told = true;
             crumb("home: stuck for 8 s after step %d, \"%s\" (player state %d)", step, s_home_what, (int)player_state());
+        }
+        // Handed over: a note now and then while the system has the console, so a freeze there shows
+        // whether this app was still running (and what it was doing) or everything stopped.
+        if (step >= done) {
+            static const int AT[] = {1, 2, 3, 5, 8, 13, 20, 30, 45, 60, 90, 120, 180, 300, 600};
+            double away = (double)(now - home_since) / SYSCLOCK_ARM11;
+            if (away_note < (int)(sizeof AT / sizeof AT[0]) && away >= AT[away_note]) {
+                char net[64], line[160];
+                net_activity(net, sizeof net);
+                snprintf(line, sizeof line, "still away %d s: app running, network %s%s, player %d%s", AT[away_note], net,
+                         net_held() ? " (held)" : "", (int)player_state(), player_parked() ? " parked" : "");
+                crumbs_home(line);
+                away_note++;
+            }
+        } else {
+            away_note = 0;
         }
         u32 frames = s_frames;
         if (frames != seen || s_paused) {

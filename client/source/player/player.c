@@ -283,6 +283,10 @@ static bool do_open(NetCtx* net, const char* id, const char* quality, float t, u
         snprintf(path, sizeof path, "/play/%s?quality=%s&t=%.0f&lang=%s&sb=%d", id, quality, t, config_audio_lang(),
                  g_config.sb_mode != SB_OFF ? 1 : 0);
         ok = net_post(net, path, "application/json", "", 0, &r, 30000);
+        if (!ok && net_stopped(&r)) {  // stopped for the HOME menu: ask again once the app is back
+            http_resp_free(&r);
+            ok = net_post(net, path, "application/json", "", 0, &r, 30000);
+        }
     }
     cJSON* root = ok ? (ready ? cJSON_ParseWithLength(ready, ready_len) : cJSON_ParseWithLength(r.data, r.len)) : NULL;
     LightLock_Lock(&P.mx);
@@ -673,6 +677,8 @@ static void loader_thread(void* arg) {
             do_open(net, id[0] ? id : P.info.id, quality[0] ? quality : "std", n * 4.0f, gen, OPEN_RESUME, NULL, 0);
         } else if (r.status == 503) {
             svcSleepThread(300 * 1000 * 1000);
+        } else if (net_stopped(&r)) {
+            // Stopped for the HOME menu: the same segment again once the app is back.
         } else {
             log_printf("player: segment %d failed: HTTP %ld curl %d", n, r.status, r.curl_code);
             if (++fails > 5) {
