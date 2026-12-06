@@ -24,6 +24,8 @@ void net_activity(char* out, size_t cap);
 void net_global_exit(void);
 NetCtx* net_ctx_new(void);
 void net_ctx_free(NetCtx* ctx);
+// Transfers on this context also stop once *stop is true (a thread that has to end).
+void net_ctx_stop_flag(NetCtx* ctx, const volatile bool* stop);
 
 // Server address and token, copied under a lock (safe from any thread).
 void net_set_server(const char* host, int port, const char* token);

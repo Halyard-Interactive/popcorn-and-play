@@ -511,7 +511,7 @@ static OffState state_of(const char* s) {
     return OFF_QUEUED;
 }
 
-static bool streaming(void) {
+bool offline_streaming(void) {
     PlayerState st = player_state();
     return (st == PL_OPENING || st == PL_BUFFERING || st == PL_PLAYING) && !player_info()->offline;
 }
@@ -616,7 +616,7 @@ static void sync_pc(NetCtx* net) {
     LightLock_Unlock(&s_mx);
     if (rescan) scan_card();
     // Copy one (not while a video streams: it would take the connection from it).
-    if (copy_id[0] && copy_files && !streaming()) copy_one(net, copy_id, copy_q, copy_files);
+    if (copy_id[0] && copy_files && !offline_streaming()) copy_one(net, copy_id, copy_q, copy_files);
     cJSON_Delete(copy_files);
 }
 

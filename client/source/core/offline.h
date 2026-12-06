@@ -55,6 +55,7 @@ u64 offline_estimate(float duration_s, const char* quality);
 // Where you stopped in a saved copy (seconds; 0 = from the start).
 float offline_position(const char* id, const char* quality);
 void offline_save_position(const char* id, const char* quality, float seconds);
+bool offline_streaming(void);  // a video is coming over the network now: big copies wait
 void offline_poke(void);  // look at the PC's list now
 // "Ultra", "Audio only"... for a download quality key.
 const char* offline_quality_name(const char* quality);

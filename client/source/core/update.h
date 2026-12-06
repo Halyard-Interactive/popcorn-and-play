@@ -1,6 +1,6 @@
-// Self-update: when the server has a newer build, download its .cia in the
-// background, check its SHA-256, install it with the AM service, and offer a
-// restart. Only for the installed app; a .3dsx run from the Homebrew Launcher
+// Self-update: when the server has a newer build, save its .cia on the SD card in
+// the background (a drop carries on where it stopped), check its SHA-256, install
+// it with the AM service, and offer a restart. Only for the installed app; a .3dsx run from the Homebrew Launcher
 // is a development build and never updates itself.
 #pragma once
 #include <stdbool.h>

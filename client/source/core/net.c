@@ -14,6 +14,7 @@
 
 struct NetCtx {
     CURL* curl;
+    const volatile bool* stop;
 };
 
 static u32* s_soc_buf;
@@ -36,15 +37,18 @@ void net_activity(char* out, size_t cap) {
 
 // Asked about once a second during a transfer (more often while data flows): non-zero stops it.
 static int on_progress(void* user, curl_off_t dltotal, curl_off_t dlnow, curl_off_t ultotal, curl_off_t ulnow) {
-    (void)user, (void)dltotal, (void)dlnow, (void)ultotal, (void)ulnow;
-    return s_hold ? 1 : 0;
+    (void)dltotal, (void)dlnow, (void)ultotal, (void)ulnow;
+    const NetCtx* ctx = user;
+    return s_hold || (ctx->stop && *ctx->stop) ? 1 : 0;
 }
 
 // Before a transfer: wait while the HOME menu is up, then set the stop check.
-static void transfer_begin(CURL* c, const char* what) {
-    while (s_hold && threadGetCurrent()) svcSleepThread(50 * 1000 * 1000);  // never the main thread (NULL)
+static void transfer_begin(NetCtx* ctx, const char* what) {
+    CURL* c = ctx->curl;
+    while (s_hold && threadGetCurrent() && !(ctx->stop && *ctx->stop)) svcSleepThread(50 * 1000 * 1000);  // never the main thread (NULL)
     curl_easy_setopt(c, CURLOPT_NOPROGRESS, 0L);
     curl_easy_setopt(c, CURLOPT_XFERINFOFUNCTION, on_progress);
+    curl_easy_setopt(c, CURLOPT_XFERINFODATA, ctx);
     const char* p = strstr(what, "://");
     p = p ? strchr(p + 3, '/') : what;
     snprintf(s_last_path, sizeof s_last_path, "%s", p ? p : what);
@@ -98,6 +102,8 @@ void net_ctx_free(NetCtx* ctx) {
     free(ctx);
 }
 
+void net_ctx_stop_flag(NetCtx* ctx, const volatile bool* stop) { ctx->stop = stop; }
+
 void net_set_identity(int model) {
     snprintf(s_ident, sizeof s_ident, "X-3DS: model=%d; app=%s", model, APP_VERSION);
 }
@@ -133,6 +139,9 @@ static bool make_url(char* url, size_t cap, char* auth, size_t auth_cap, const c
 
 static void tls_options(CURL* c, const char* url) {
     if (strncmp(url, "https://", 8) != 0) return;
+    // Away from home: the connection crosses the internet and the 3DS works out the encryption, which
+    // together can pass the 2.5 s that are plenty on the home Wi-Fi.
+    curl_easy_setopt(c, CURLOPT_CONNECTTIMEOUT_MS, 10000L);
     curl_easy_setopt(c, CURLOPT_CAINFO, CA_BUNDLE);
     curl_easy_setopt(c, CURLOPT_SSL_VERIFYPEER, 1L);
     curl_easy_setopt(c, CURLOPT_SSL_VERIFYHOST, 2L);
@@ -196,7 +205,7 @@ static bool perform(NetCtx* ctx, const char* path, bool post, const char* conten
     }
     if (headers) curl_easy_setopt(c, CURLOPT_HTTPHEADER, headers);
 
-    transfer_begin(c, url);
+    transfer_begin(ctx, url);
     CURLcode rc = transfer_run(c);
     out->curl_code = (int)rc;
     curl_easy_getinfo(c, CURLINFO_RESPONSE_CODE, &out->status);
@@ -227,7 +236,7 @@ bool net_get_public(NetCtx* ctx, const char* url, HttpResp* out, long timeout_ms
     curl_easy_setopt(c, CURLOPT_WRITEFUNCTION, on_data);
     curl_easy_setopt(c, CURLOPT_WRITEDATA, out);
     tls_options(c, url);
-    transfer_begin(c, "(address lookup)");
+    transfer_begin(ctx, "(address lookup)");
     CURLcode rc = transfer_run(c);
     out->curl_code = (int)rc;
     curl_easy_getinfo(c, CURLINFO_RESPONSE_CODE, &out->status);
@@ -267,13 +276,16 @@ bool net_get_stream_from(NetCtx* ctx, const char* path, unsigned long long from,
     curl_easy_setopt(c, CURLOPT_WRITEDATA, &sc);
     curl_easy_setopt(c, CURLOPT_BUFFERSIZE, 64L * 1024L);
     curl_easy_setopt(c, CURLOPT_FAILONERROR, 1L);  // don't stream an error page into the sink
+    // Nothing for 15 s: the connection is dead, even if nobody said so. The caller carries on with a new one.
+    curl_easy_setopt(c, CURLOPT_LOW_SPEED_LIMIT, 100L);
+    curl_easy_setopt(c, CURLOPT_LOW_SPEED_TIME, 15L);
     if (from) curl_easy_setopt(c, CURLOPT_RESUME_FROM_LARGE, (curl_off_t)from);  // carry on a copy after a drop
     tls_options(c, url);
     struct curl_slist* headers = NULL;
     if (auth[0]) headers = curl_slist_append(headers, auth);
     if (s_ident[0]) headers = curl_slist_append(headers, s_ident);
     if (headers) curl_easy_setopt(c, CURLOPT_HTTPHEADER, headers);
-    transfer_begin(c, url);
+    transfer_begin(ctx, url);
     CURLcode rc = transfer_run(c);
     out->curl_code = (int)rc;
     curl_easy_getinfo(c, CURLINFO_RESPONSE_CODE, &out->status);

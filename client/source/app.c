@@ -509,6 +509,7 @@ void app_update(const Input* in, float dt) {
         if (now == UPD_READY) app_toast("Update installed. Press START to restart", ui_ic_check_idx, TH_POSITIVE);
         last = now;
     }
+    if (aptCheckHomePressRejected()) app_toast("Installing an update. HOME works again in a moment", ui_ic_refresh_idx, acc());
     toast_update(dt);
     prof_mark("updates and toasts");
     if (s_screen && s_screen->update) s_screen->update(in, dt);
