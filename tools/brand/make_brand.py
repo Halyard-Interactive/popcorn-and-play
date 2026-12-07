@@ -1,23 +1,17 @@
-"""App identity kit for the Soft apps: HOME Menu icon, banner, banner sound,
-and the PC-side icons, all from one flat mark.
+"""SoftTube's identity kit: HOME Menu icon, banner and banner sound, and the PC-side icons.
 
-The Soft family look: a squircle (a superellipse, softer than a rounded
-square) in the app's own two-colour gradient, with a white glyph whose corners
-are rounded as much as its strokes. No gloss, rims or bevels. The wordmark is
-"Soft" in a regular weight and the app's word in bold.
-
-  icon    48x48, full bleed: the gradient fills the square and the HOME Menu
-          frames it (the format has no transparency).
-  banner  256x128 with transparency (4-bit alpha), floating over the HOME
-          Menu: a dark translucent card holding the mark and the wordmark.
+  icon    48x48, full bleed: a soft little television with the play glyph on its screen, on teal.
+          Like the other 3DS apps here: one rendered object on one strong colour.
+  banner  256x128, full bleed: the same television on a sideboard in the evening, with popcorn and a
+          lamp, under the SoftTube lettering.
   sound   the banner chime: two soft sine partials.
-  PC      icon.png and softtube.ico (the mark, transparent corners) and
+  PC      icon.png and softtube.ico (a flat squircle with the play glyph, transparent corners) and
           logo.svg (the same mark as a vector) for the dashboard and the tray.
 
-Only `word`, `tagline`, the two colours, `glyph` and `note` change between apps.
-Add a new app to APPS.
+The two pictures are 3D renders kept in tools/brand/art (tools/brand/tv_scene.py models them, Blender),
+so a normal build only puts them together. --render makes them again.
 
-Run: python tools/brand/make_brand.py softtube [--preview out.png]
+Run: python tools/brand/make_brand.py softtube [--preview out.png] [--render <blender.exe>]
 """
 
 from __future__ import annotations
@@ -25,17 +19,20 @@ from __future__ import annotations
 import io
 import math
 import struct
+import subprocess
 import sys
+import tempfile
 import wave
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
 import numpy as np
-from PIL import Image, ImageDraw, ImageFilter, ImageFont
+from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
 
 ROOT = Path(__file__).resolve().parents[2]
 FONT = ROOT / "design" / "refract" / "fonts" / "HostGrotesk-Variable.woff2"
+ART = Path(__file__).resolve().parent / "art"
 SS = 8  # supersampling
 SQUIRCLE_N = 4.6  # superellipse exponent: 2 is a circle, higher is squarer
 
@@ -110,7 +107,6 @@ def glyph_play(d: ImageDraw.ImageDraw, s: float, ox: float = 0, oy: float = 0) -
 @dataclass
 class App:
     word: str  # the app's word after "Soft"
-    tagline: str
     top: str  # gradient, top-left
     bottom: str  # gradient, bottom-right
     glyph: Callable[..., None]
@@ -122,7 +118,7 @@ class App:
 
 
 APPS = {
-    "softtube": App("Tube", "YouTube for New 3DS", "#7A7F8B", "#3B3E46", glyph_play, 880.0),
+    "softtube": App("Tube", "#7A7F8B", "#3B3E46", glyph_play, 880.0),
 }
 
 
@@ -181,84 +177,140 @@ def svg(app: App) -> str:
             f'<polygon points="{pl}" fill="#fff"/></svg>\n')  # fmt: skip
 
 
+# ---- the television (tools/brand/tv_scene.py) ------------------------------------------------------
+
+
+def tv_picture(app: App, size: int = 1024) -> Image.Image:
+    """What's on the television: the play glyph glowing on a deep blue-green picture with faint lines."""
+    w, h = size, int(size * 0.82)
+    y, x = np.mgrid[0:h, 0:w].astype(np.float32)
+    u, v = x / w - 0.5, y / h - 0.5
+    d = np.sqrt((u * 1.05) ** 2 + (v * 1.15) ** 2)
+    mid, edge = np.array(hexrgb("#1FA7A6"), np.float32), np.array(hexrgb("#07303F"), np.float32)
+    rgb = mid + (edge - mid) * np.clip(d / 0.62, 0, 1)[..., None] ** 1.1
+    rgb *= (0.955 + 0.045 * np.cos(y / h * math.pi * 2 * 60))[..., None]
+    img = Image.fromarray(np.clip(rgb, 0, 255).astype(np.uint8), "RGB").convert("RGBA")
+    s = h * 1.12
+    g = Image.new("L", (w, h), 0)
+    app.glyph(ImageDraw.Draw(g), s, (w - s) / 2 - s * 0.018, (h - s) / 2)
+    for blur, a in ((0.09, 0.55), (0.03, 0.5)):
+        glow = Image.new("RGBA", (w, h), hexrgb("#BFFFF4") + (0,))
+        glow.putalpha(g.filter(ImageFilter.GaussianBlur(h * blur)).point(lambda k, a=a: int(k * a)))
+        img.alpha_composite(glow)
+    white = Image.new("RGBA", (w, h), hexrgb("#FFFDF4") + (0,))
+    white.putalpha(g.filter(ImageFilter.GaussianBlur(1.2)))
+    img.alpha_composite(white)
+    return img.convert("RGB")
+
+
 # ---- 3DS icon and banner ---------------------------------------------------------------------------
 
 
+def render_art(app: App, blender: str) -> None:
+    """Make tools/brand/art again. Blender works in a short temporary folder (Windows' path limit)."""
+    with tempfile.TemporaryDirectory(prefix="tv") as tmp:
+        tv_picture(app).save(Path(tmp) / "screen.png")
+        scene = Path(tmp) / "tv_scene.py"
+        scene.write_bytes((Path(__file__).parent / "tv_scene.py").read_bytes())
+        subprocess.run([blender, "-b", "--factory-startup", "--python-exit-code", "1", "--python", str(scene), "--",
+                        str(Path(tmp) / "screen.png"), tmp], check=True, stdout=subprocess.DEVNULL)  # fmt: skip
+        ART.mkdir(exist_ok=True)
+        for name in ("tv_banner.png", "tv_icon.png"):
+            Image.open(Path(tmp) / name).save(ART / name, optimize=True)
+
+
+TEAL_LIGHT, TEAL, TEAL_DEEP = "#2FB5AC", "#17877F", "#0B4F50"
+
+
 def icon(app: App) -> Image.Image:
-    """48x48, full bleed (no transparency in the format): the gradient and the glyph."""
+    """48x48, full bleed (no transparency in the format)."""
     S = 48 * SS
-    img = gradient(S, app.top, app.bottom)
-    g = Image.new("L", (S, S), 0)
-    app.glyph(ImageDraw.Draw(g), S * 0.98, S * 0.01, S * 0.01)
-    sh = Image.new("RGBA", (S, S), (0, 0, 0, 0))
-    sh.putalpha(g.filter(ImageFilter.GaussianBlur(S * 0.025)).point(lambda v: int(v * 0.25)))
-    img.alpha_composite(sh, (0, int(S * 0.014)))
-    white = Image.new("RGBA", (S, S), (255, 255, 255, 0))
-    white.putalpha(g)
-    img.alpha_composite(white)
-    return img.resize((48, 48), Image.Resampling.LANCZOS)
+    y, x = np.mgrid[0:S, 0:S].astype(np.float32) / S
+    d = np.clip(np.hypot(x - 0.42, y - 0.36) / 0.85, 0, 1)[..., None]
+    a, b, c = (np.array(hexrgb(h), np.float32) for h in (TEAL_LIGHT, TEAL, TEAL_DEEP))
+    rgb = np.where(d < 0.55, a + (b - a) * (d / 0.55), b + (c - b) * ((d - 0.55) / 0.45))
+    img = Image.fromarray(rgb.astype(np.uint8), "RGB").convert("RGBA")
+    tv = Image.open(ART / "tv_icon.png").convert("RGBA")
+    tv = tv.crop(tv.getchannel("A").point(lambda v: 255 if v > 8 else 0).getbbox())
+    k = min(43.5 * SS / tv.width, 43.5 * SS / tv.height)
+    tv = tv.resize((round(tv.width * k), round(tv.height * k)), Image.Resampling.LANCZOS)
+    px, py = (S - tv.width) // 2, (S - tv.height) // 2
+    sh = Image.new("L", (S, S), 0)
+    sh.paste(tv.getchannel("A"), (px + int(0.6 * SS), py + int(1.4 * SS)))
+    shadow = Image.new("RGBA", (S, S), hexrgb("#04282B") + (0,))
+    shadow.putalpha(sh.filter(ImageFilter.GaussianBlur(1.5 * SS)).point(lambda v: int(v * 0.6)))
+    img.alpha_composite(shadow)
+    img.alpha_composite(tv, (px, py))
+    small = img.convert("RGB").resize((48, 48), Image.Resampling.LANCZOS)
+    return small.filter(ImageFilter.UnsharpMask(0.6, 55, 0))
 
 
-def soft_shadow(size: tuple[int, int], box: tuple, radius: float, blur: float, alpha: int) -> Image.Image:
-    m = Image.new("L", size, 0)
-    ImageDraw.Draw(m).rounded_rectangle(box, radius=radius, fill=alpha)
-    out = Image.new("RGBA", size, (0, 0, 0, 0))
-    out.putalpha(m.filter(ImageFilter.GaussianBlur(blur)))
+def lettering(app: App, size: float, scale: int) -> Image.Image:
+    """The name for the banner: cream "Soft", orange "Tube", one dark outline with a little depth."""
+    f = font(800, size * scale)
+    probe = ImageDraw.Draw(Image.new("L", (8, 8)))
+    w1, w2 = probe.textlength("Soft", font=f) + 0.03 * size * scale, probe.textlength(app.word, font=f)
+    pad = int(8 * scale)
+    W, H = int(w1 + w2) + 2 * pad, int(size * 1.05 * scale) + 2 * pad
+    base = pad + int(size * 0.80 * scale)
+    parts = [("Soft", pad, "#FFFDF6", "#FFE6BE"), (app.word, pad + w1, "#FFB347", "#F0641E")]
+
+    def text_mask(text: str, x: float, stroke: float = 0) -> Image.Image:
+        m = Image.new("L", (W, H), 0)
+        ImageDraw.Draw(m).text((x, base), text, font=f, fill=255, anchor="ls", stroke_width=round(stroke * scale))
+        return m
+
+    out = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    line = Image.new("L", (W, H), 0)
+    for text, x, *_ in parts:
+        line = ImageChops.lighter(line, text_mask(text, x, 2.3))
+    deep = line
+    for dy in range(1, int(2.0 * scale) + 1):  # the outline, drawn downwards: its thickness
+        deep = ImageChops.lighter(deep, ImageChops.offset(line, 0, dy))
+    soft = Image.new("RGBA", (W, H), hexrgb("#02191C") + (0,))
+    soft.putalpha(ImageChops.offset(deep, 0, int(1.2 * scale)).filter(ImageFilter.GaussianBlur(2.4 * scale)).point(lambda v: int(v * 0.6)))
+    out.alpha_composite(soft)
+    ink = Image.new("RGBA", (W, H), hexrgb("#06282C") + (0,))
+    ink.putalpha(deep)
+    out.alpha_composite(ink)
+    ramp = np.clip((np.arange(H, dtype=np.float32) - (base - size * 0.72 * scale)) / (size * 0.74 * scale), 0, 1)[:, None, None]
+    for text, x, top, bottom in parts:
+        a, b = np.array(hexrgb(top), np.float32), np.array(hexrgb(bottom), np.float32)
+        fill = Image.fromarray(np.broadcast_to(a + (b - a) * ramp, (H, W, 3)).astype(np.uint8), "RGB").convert("RGBA")
+        fill.putalpha(text_mask(text, x))
+        out.alpha_composite(fill)
     return out
 
 
-def wordmark(app: App, d: ImageDraw.ImageDraw, x: float, baseline: float, size: float, color) -> float:
-    regular, bold = font(450, size), font(760, size)
-    d.text((x, baseline), "Soft", font=regular, fill=color, anchor="ls")
-    w = d.textlength("Soft", font=regular)
-    d.text((x + w, baseline), app.word, font=bold, fill=color, anchor="ls")
-    return w + d.textlength(app.word, font=bold)
+def banner_full(app: App, k: int = 4) -> Image.Image:
+    """The banner at k times its size (k up to 4 keeps the render's detail)."""
+    img = Image.open(ART / "tv_banner.png").convert("RGB").resize((256 * k, 128 * k), Image.Resampling.LANCZOS).convert("RGBA")
+    name = lettering(app, 41, k)
+    img.alpha_composite(name, ((img.width - name.width) // 2, round(-3.5 * k)))
+    return img.convert("RGB")
 
 
 def banner(app: App) -> Image.Image:
-    W, H = 256, 128
-    canvas = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-    x0, y0, x1, y1 = 14, 24, 242, 104
-    canvas.alpha_composite(soft_shadow((W, H), (x0 + 2, y0 + 6, x1 - 2, y1 + 2), 24, 6, 120))
-    card = Image.new("L", (W * SS, H * SS), 0)
-    ImageDraw.Draw(card).rounded_rectangle((x0 * SS, y0 * SS, x1 * SS, y1 * SS), radius=24 * SS, fill=255)
-    card = card.resize((W, H), Image.Resampling.LANCZOS)
-    # Stored as RGBA4444: a flat fill on exact 4-bit levels (multiples of 17) avoids banding.
-    fill = Image.new("RGBA", (W, H), (34, 34, 34, 221))
-    fill.putalpha(Image.fromarray((np.asarray(card).astype(np.float32) * 221 / 255).astype(np.uint8)))
-    canvas.alpha_composite(fill)
-    d = ImageDraw.Draw(canvas)
-    wordmark(app, d, x0 + 80, 63, 27, (240, 240, 240, 255))
-    d.text((x0 + 81, 82), app.tagline, font=font(500, 12), fill=(196, 199, 210, 255), anchor="ls")
-    canvas = round4(canvas)
-    # Only the mark's gradient is dithered (flat areas would just get a dot pattern).
-    canvas.alpha_composite(dither4(mark(app, 56)), (x0 + 12, y0 + 12))
-    return round4(canvas)
+    """256x128. The console keeps 16 levels a colour: the error is spread so the wall stays smooth."""
+    img = banner_full(app).resize((256, 128), Image.Resampling.LANCZOS).filter(ImageFilter.UnsharpMask(0.6, 35, 0))
+    return diffuse4(img).convert("RGBA")
 
 
-BAYER4 = np.array([[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]], np.float32) / 16 - 0.5
-
-
-def dither4(img: Image.Image) -> Image.Image:
-    """Onto the 16 levels the banner keeps, with an ordered dither: gradients stay smooth
-    instead of stepping into bands."""
-    a = np.asarray(img).astype(np.float32)
+def diffuse4(img: Image.Image) -> Image.Image:
+    """Onto 16 levels a channel with Floyd-Steinberg, alternate rows in opposite directions."""
+    a = np.asarray(img).astype(np.float32) / 17
     h, w = a.shape[:2]
-    t = np.tile(BAYER4, (h // 4 + 1, w // 4 + 1))[:h, :w, None]
-    q = np.clip(np.floor(a / 17 + 0.5 + t), 0, 15) * 17
-    q[..., 3] = np.clip(np.floor(a[..., 3] / 17 + 0.5), 0, 15) * 17  # alpha: plain rounding (edges stay clean)
-    return Image.fromarray(q.astype(np.uint8), "RGBA")
-
-
-def round4(img: Image.Image) -> Image.Image:
-    a = np.asarray(img).astype(np.float32)
-    return Image.fromarray((np.clip(np.floor(a / 17 + 0.5), 0, 15) * 17).astype(np.uint8), "RGBA")
-
-
-def quantize_alpha4(img: Image.Image) -> Image.Image:
-    """What the console shows: bannertool stores the banner as RGBA4444."""
-    a = np.asarray(img).astype(np.int32)
-    return Image.fromarray(((a // 17) * 17).astype(np.uint8), "RGBA")
+    for y in range(h):
+        step = 1 if y % 2 == 0 else -1
+        for x in range(w)[::step]:
+            old = a[y, x].copy()
+            new = np.clip(np.floor(old + 0.5), 0, 15)
+            a[y, x] = new
+            e = old - new
+            for dx, dy, f in ((step, 0, 7 / 16), (-step, 1, 3 / 16), (0, 1, 5 / 16), (step, 1, 1 / 16)):
+                if 0 <= x + dx < w and y + dy < h:
+                    a[y + dy, x + dx] += e * f
+    return Image.fromarray((a * 17).astype(np.uint8), "RGB")
 
 
 # ---- chime ----------------------------------------------------------------------------------------
@@ -287,21 +339,13 @@ def chime(app: App, path: Path) -> None:
 
 
 def preview(app: App, out: Path) -> None:
-    """Icon and banner over a light and a dark HOME Menu at 3x, plus the PC mark."""
-    Z = 3
-    sheet = Image.new("RGB", (40 + 48 * Z + 40 + 256 * Z + 40 + 256, 2 * (128 * Z + 60) + 20), (18, 18, 22))
-    d = ImageDraw.Draw(sheet)
-    label = font(600, 16)
-    for row, (name, bg) in enumerate([("Light HOME Menu", (232, 234, 238)), ("Dark HOME Menu", (30, 31, 36))]):
-        y = 20 + row * (128 * Z + 60)
-        d.text((20, y), name, font=label, fill=(200, 200, 210))
-        sheet.paste(icon(app).convert("RGB").resize((48 * Z, 48 * Z), Image.Resampling.NEAREST), (20, y + 30))
-        bn = quantize_alpha4(banner(app)).resize((256 * Z, 128 * Z), Image.Resampling.NEAREST)
-        bgimg = Image.new("RGBA", bn.size, bg + (255,))
-        bgimg.alpha_composite(bn)
-        sheet.paste(bgimg.convert("RGB"), (20 + 48 * Z + 40, y + 30))
-    big = mark(app, 256)
-    sheet.paste(big, (sheet.width - 256 - 20, 50), big)
+    """The icon and the banner as the console gets them, 4x, with the real sizes beside them."""
+    Z = 4
+    ic, bn = icon(app), banner(app).convert("RGB")
+    sheet = Image.new("RGB", (256 * Z + 48 * Z + 60, 128 * Z + 40), (226, 228, 232))
+    sheet.paste(bn.resize((256 * Z, 128 * Z), Image.Resampling.BICUBIC), (20, 20))
+    sheet.paste(ic.resize((48 * Z, 48 * Z), Image.Resampling.BICUBIC), (256 * Z + 40, 20))
+    sheet.paste(ic, (256 * Z + 40, 48 * Z + 40))
     sheet.save(out)
 
 
@@ -309,6 +353,9 @@ def main() -> None:
     args = sys.argv[1:]
     name = args[0] if args and not args[0].startswith("--") else "softtube"
     app = APPS[name]
+    if "--render" in args:
+        render_art(app, args[args.index("--render") + 1])
+        print("rendered -> tools/brand/art")
     if "--preview" in args:
         preview(app, Path(args[args.index("--preview") + 1]))
         print("preview written")

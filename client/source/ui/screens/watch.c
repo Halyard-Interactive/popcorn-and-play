@@ -736,11 +736,22 @@ static void build_stats(void) {
 
 // ---- backlight (battery saver) -------------------------------------------------------------------
 
+// gsp::Lcd takes very few users at a time, and the HOME menu is one of them: when an app keeps it open,
+// the HOME menu waits for it for ever and the console looks frozen (every HOME press, 0.9.0 to 0.12.2).
+// So it's opened for the one call and closed again, and never waited for.
+static bool backlight_call(bool on) {
+    srvSetBlockingPolicy(true);  // for this thread: busy means an error, not a wait
+    Result rc = gspLcdInit();
+    srvSetBlockingPolicy(false);
+    if (R_FAILED(rc)) return false;
+    rc = on ? GSPLCD_PowerOnBacklight(GSPLCD_SCREEN_BOTTOM) : GSPLCD_PowerOffBacklight(GSPLCD_SCREEN_BOTTOM);
+    gspLcdExit();
+    return R_SUCCEEDED(rc);
+}
+
 static void backlight(bool on) {
     if (on == !s_backlight_off) return;
-    s_backlight_off = !on;
-    if (on) GSPLCD_PowerOnBacklight(GSPLCD_SCREEN_BOTTOM);
-    else GSPLCD_PowerOffBacklight(GSPLCD_SCREEN_BOTTOM);
+    if (backlight_call(on)) s_backlight_off = !on;  // busy: the next frame asks again
 }
 
 // The HOME menu or sleep: light the bottom screen again (the HOME menu needs it) and pause.
@@ -748,7 +759,10 @@ static void backlight(bool on) {
 // The pause and the decoder restart happen after the return (player_resume, player_update).
 void player_screen_suspend(bool sleeping) {
     (void)sleeping;
-    backlight(true);
+    for (int i = 0; i < 10 && s_backlight_off; i++) {  // no next frame here: a few tries, 50 ms at most
+        if (i) svcSleepThread(5 * 1000 * 1000);
+        backlight(true);
+    }
     player_suspend();
 }
 

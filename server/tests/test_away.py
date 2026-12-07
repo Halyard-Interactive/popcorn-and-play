@@ -78,7 +78,7 @@ def test_remote_retries_with_growing_pauses(client, monkeypatch):
     assert r.state == "off"
 
 
-def test_games_are_offered_through_softtube(paired, monkeypatch, tmp_path):
+def test_games_own_updaters_have_a_second_address(paired, monkeypatch, tmp_path):
     from ctrtube.routes import games
 
     monkeypatch.setattr(games.Path, "home", lambda: tmp_path)
@@ -88,19 +88,16 @@ def test_games_are_offered_through_softtube(paired, monkeypatch, tmp_path):
     (pub / "ceasedesist.cia").write_bytes(cia)
     (pub / "latest.json").write_text(json.dumps({"build": 2612051110, "version": "0.1.0", "size": len(cia),
                                                   "sha256": hashlib.sha256(cia).hexdigest(), "url": "/ceasedesist.cia"}))
-    listing = paired.get("/games").json()["games"]
-    assert [g["key"] for g in listing] == ["deedsdice"]
-    g = listing[0]
-    assert g["title"] == "000400000CEA5E00" and g["build"] == 2612051110 and g["url"] == "/games/deedsdice/file"
-    part = paired.get(g["url"], headers={"Range": "bytes=4-7"})
-    assert part.status_code == 206 and part.content == b"CIA!"
-    # The games themselves ask too, with no SoftTube token.
-    del paired.headers["Authorization"]
+    assert paired.get("/games").status_code == 404  # SoftTube's app updates only itself: no list for it
+    del paired.headers["Authorization"]  # the games have no SoftTube token
     latest = paired.get("/games/deedsdice/latest.json").json()
-    assert latest == {"build": 2612051110, "version": "0.1.0", "sha256": g["sha256"], "size": len(cia), "url": "/games/deedsdice/file"}
+    assert latest == {"build": 2612051110, "version": "0.1.0", "sha256": hashlib.sha256(cia).hexdigest(),
+                      "size": len(cia), "url": "/games/deedsdice/file"}  # fmt: skip
+    part = paired.get(latest["url"], headers={"Range": "bytes=4-7"})
+    assert part.status_code == 206 and part.content == b"CIA!"
     assert paired.get("/games/deedsdice/file").content == cia
     (pub / "latest.json").write_text(json.dumps({"build": 1, "size": 5, "sha256": "0" * 64, "url": "/ceasedesist.cia"}))
-    assert paired.get("/games").json()["games"] == []  # a size that doesn't match: being published, not offered
+    assert paired.get("/games/deedsdice/latest.json").status_code == 404  # a size that doesn't match: being published
     assert paired.get("/games/other/file").status_code == 404
 
 

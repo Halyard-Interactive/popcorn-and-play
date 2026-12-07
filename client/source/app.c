@@ -476,7 +476,6 @@ void app_early_hooks(void) {
 void app_init(void) {
     aptHook(&s_apt_cookie, apt_hook, NULL);
     dspHook(&s_dsp_before, dsp_before);  // after the sound library started (sfx_init): runs before its hook
-    gspLcdInit();  // once: the player turns the bottom screen's light off and on (battery saver)
     s_toast.buf = C2D_TextBufNew(128);
     s_meter_buf = C2D_TextBufNew(64);
     hints_init();
@@ -488,7 +487,6 @@ void app_init(void) {
 void app_update(const Input* in, float dt) {
     char dl_msg[96];
     if (offline_take_toast(dl_msg, sizeof dl_msg)) app_toast(dl_msg, ui_ic_download_idx, TH_POSITIVE);
-    if (update_take_note(dl_msg, sizeof dl_msg)) app_toast(dl_msg, ui_ic_refresh_idx, TH_POSITIVE);
     spring_step(&s_switch, dt);
     if (s_prev && s_switch.x > 0.98f && spring_settled(&s_switch, 0.01f)) {
         if (s_prev->leave) s_prev->leave();
@@ -558,7 +556,6 @@ void app_draw_bottom(void) {
 void app_exit(void) {
     if (s_screen && s_screen->leave) s_screen->leave();
     aptUnhook(&s_apt_cookie);
-    gspLcdExit();
     C2D_TextBufDelete(s_toast.buf);
     C2D_TextBufDelete(s_meter_buf);
     free(s_report_json);

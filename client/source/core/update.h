@@ -37,5 +37,3 @@ const UpdateInfo* update_info(void);
 void update_restart(void);
 bool update_restart_requested(void);
 void update_exit(void);
-// "Deeds & Dice was updated": a message for the screen after the update thread installed a game (UI thread).
-bool update_take_note(char* out, size_t cap);

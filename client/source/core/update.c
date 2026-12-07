@@ -25,9 +25,6 @@ static Thread s_thread;
 static volatile bool s_busy;
 static bool s_restart;
 static float s_next_check = 3.0f;  // first check shortly after start-up
-static char s_note[96];  // for the screen: a game that was updated
-static bool s_note_on;
-#define GAMES_FILE APP_DIR "/games.json"  // the build of each game SoftTube installed last
 
 static void set_state(UpdateState st, const char* error) {
     LightLock_Lock(&s_lock);
@@ -38,10 +35,8 @@ static void set_state(UpdateState st, const char* error) {
 
 static volatile bool s_quit;        // the app is closing
 static volatile bool s_unfinished;  // a download stopped part way: look again soon
-static bool s_track;                // the download counts as this app's update progress
 
 static void show_progress(float p) {
-    if (!s_track) return;
     LightLock_Lock(&s_lock);
     s_shared.progress = p;
     LightLock_Unlock(&s_lock);
@@ -142,7 +137,7 @@ static const char* download(NetCtx* net, const char* path, u64 total, const char
     return NULL;
 }
 
-// Install a saved .cia, checking its SHA-256 before it's committed (AM must be initialised).
+// Install a saved .cia, checking its SHA-256 before it's committed.
 static const char* install(const char* file, u64 total, const char* want_sha) {
     u8* buf = malloc(BLOCK);
     if (!buf) return "Out of memory";
@@ -154,12 +149,18 @@ static const char* install(const char* file, u64 total, const char* want_sha) {
     setvbuf(f, NULL, _IONBF, 0);
     while (net_held() && !s_quit) pause_ms(100);  // not while the HOME menu is up
     // The HOME menu uses the installer too: while ours is open, HOME is refused instead of left waiting.
+    // It's opened only now, not for the download, which can take minutes.
     aptSetHomeAllowed(false);
     Handle cia = 0;
     const char* why = NULL;
     bool keep = false;  // the file is fine: no need to fetch it again for the next try
-    Result rc = AM_StartCiaInstall(MEDIATYPE_SD, &cia);
-    if (R_FAILED(rc)) {
+    Result rc = amInit();
+    bool am = R_SUCCEEDED(rc);
+    if (!am) {
+        log_printf("update: amInit 0x%08lX", (unsigned long)rc);
+        why = "Can't reach the installer (AM)";
+        keep = true;
+    } else if (R_FAILED(rc = AM_StartCiaInstall(MEDIATYPE_SD, &cia))) {
         log_printf("update: AM_StartCiaInstall 0x%08lX", (unsigned long)rc);
         why = "Installer refused the update";
         keep = true;
@@ -197,6 +198,7 @@ static const char* install(const char* file, u64 total, const char* want_sha) {
             keep = true;
         }
     }
+    if (am) amExit();
     aptSetHomeAllowed(true);
     fclose(f);
     free(buf);
@@ -212,8 +214,8 @@ static const char* fetch_and_install(NetCtx* net, const char* path, u64 total, c
     return why ? why : install(file, total, sha);
 }
 
-// Delete saved files for builds that are no longer on offer.
-static void drop_old_files(char keep[][17], int n) {
+// Delete saved files for anything but the build on offer (an older one, or another app's from 0.12.x).
+static void drop_old_files(const char* sha) {
     DIR* d = opendir(UPDATES_DIR);
     if (!d) return;
     char old[8][64];
@@ -221,7 +223,7 @@ static void drop_old_files(char keep[][17], int n) {
     struct dirent* e;
     while ((e = readdir(d)) != NULL && olds < 8) {
         bool wanted = e->d_name[0] == '.' || strlen(e->d_name) >= sizeof old[0];
-        for (int i = 0; i < n && !wanted; i++) wanted = strncmp(e->d_name, keep[i], 16) == 0;
+        if (strncmp(e->d_name, sha, 16) == 0) wanted = true;
         if (!wanted) snprintf(old[olds++], sizeof old[0], "%s", e->d_name);
     }
     closedir(d);
@@ -230,101 +232,6 @@ static void drop_old_files(char keep[][17], int n) {
         snprintf(path, sizeof path, UPDATES_DIR "/%s", old[i]);
         remove(path);
     }
-}
-
-static void note(const char* msg) {
-    LightLock_Lock(&s_lock);
-    snprintf(s_note, sizeof s_note, "%s", msg);
-    s_note_on = true;
-    LightLock_Unlock(&s_lock);
-}
-
-bool update_take_note(char* out, size_t cap) {
-    bool on = false;
-    LightLock_Lock(&s_lock);
-    if (s_note_on) {
-        snprintf(out, cap, "%s", s_note);
-        s_note_on = false;
-        on = true;
-    }
-    LightLock_Unlock(&s_lock);
-    return on;
-}
-
-// The PC's other games (Deeds & Dice, Sizzle & Fizz): one that's installed here gets the build the PC
-// offers when it's newer than the one SoftTube installed last. This works away from home too, through
-// the same address as everything else (the games themselves only look on the home Wi-Fi).
-static void games_check(NetCtx* net, const char* own_sha) {
-    HttpResp r;
-    if (!net_get(net, "/games", &r, 8000)) {
-        http_resp_free(&r);
-        return;
-    }
-    cJSON* root = cJSON_ParseWithLength(r.data, r.len);
-    http_resp_free(&r);
-    if (!root) return;
-    cJSON* done = NULL;
-    FILE* f = fopen(GAMES_FILE, "rb");
-    if (f) {
-        char buf[1024];
-        size_t n = fread(buf, 1, sizeof buf - 1, f);
-        fclose(f);
-        buf[n] = 0;
-        done = cJSON_Parse(buf);
-    }
-    if (!cJSON_IsObject(done)) {
-        cJSON_Delete(done);
-        done = cJSON_CreateObject();
-    }
-    char keep[8][17];
-    int nkeep = 0;
-    snprintf(keep[nkeep++], sizeof keep[0], "%.16s", own_sha);
-    bool am = R_SUCCEEDED(amInit());
-    const cJSON* g;
-    cJSON_ArrayForEach(g, cJSON_GetObjectItemCaseSensitive(root, "games")) {
-        const cJSON* key = cJSON_GetObjectItemCaseSensitive(g, "key");
-        const cJSON* name = cJSON_GetObjectItemCaseSensitive(g, "name");
-        const cJSON* title = cJSON_GetObjectItemCaseSensitive(g, "title");
-        const cJSON* build = cJSON_GetObjectItemCaseSensitive(g, "build");
-        const cJSON* size = cJSON_GetObjectItemCaseSensitive(g, "size");
-        const cJSON* sha = cJSON_GetObjectItemCaseSensitive(g, "sha256");
-        const cJSON* url = cJSON_GetObjectItemCaseSensitive(g, "url");
-        if (!am || !cJSON_IsString(key) || !cJSON_IsString(title) || !cJSON_IsNumber(build) || !cJSON_IsNumber(size) ||
-            !cJSON_IsString(sha) || !cJSON_IsString(url) || strncmp(url->valuestring, "/games/", 7) != 0)
-            continue;
-        if (nkeep < 8) snprintf(keep[nkeep++], sizeof keep[0], "%.16s", sha->valuestring);
-        u64 tid = strtoull(title->valuestring, NULL, 16);
-        AM_TitleEntry info;
-        if ((tid >> 32) != 0x00040000ull || R_FAILED(AM_GetTitleInfo(MEDIATYPE_SD, 1, &tid, &info))) continue;  // not on this 3DS
-        const cJSON* last = cJSON_GetObjectItemCaseSensitive(done, key->valuestring);
-        if (cJSON_IsNumber(last) && last->valuedouble >= build->valuedouble) continue;
-        const char* label = cJSON_IsString(name) ? name->valuestring : key->valuestring;
-        log_printf("update: %s build %.0f from the PC", label, build->valuedouble);
-        char msg[96];
-        snprintf(msg, sizeof msg, "Updating %s", label);
-        note(msg);
-        const char* why = fetch_and_install(net, url->valuestring, (u64)size->valuedouble, sha->valuestring);
-        if (s_quit) break;
-        if (!why) {
-            cJSON_DeleteItemFromObjectCaseSensitive(done, key->valuestring);
-            cJSON_AddNumberToObject(done, key->valuestring, build->valuedouble);
-            char* text = cJSON_PrintUnformatted(done);
-            FILE* w = text ? fopen(GAMES_FILE, "wb") : NULL;
-            if (w) {
-                fputs(text, w);
-                fclose(w);
-            }
-            free(text);
-            snprintf(msg, sizeof msg, "%s was updated", label);
-        } else {
-            snprintf(msg, sizeof msg, "%s couldn't update: %s", label, why);
-        }
-        note(msg);
-    }
-    if (am) amExit();
-    if (!s_quit) drop_old_files(keep, nkeep);
-    cJSON_Delete(done);
-    cJSON_Delete(root);
 }
 
 static void update_thread(void* unused) {
@@ -358,29 +265,21 @@ static void update_thread(void* unused) {
     LightLock_Unlock(&s_lock);
     u64 total = (u64)size->valuedouble;
     cJSON_Delete(root);
+    drop_old_files(want_sha);
     if (server_build <= g_app_build) {
         set_state(UPD_CURRENT, NULL);
-        goto games;
+        goto out;
     }
 
     log_printf("update: build %u -> %u, %llu KB", g_app_build, server_build, (unsigned long long)(total / 1024));
-    if (R_FAILED(amInit())) {
-        set_state(UPD_FAILED, "Can't reach the installer (AM)");
-        goto games;
-    }
     set_state(UPD_DOWNLOADING, NULL);
-    s_track = true;
     const char* why = fetch_and_install(net, "/update/cia", total, want_sha);
-    s_track = false;
     if (!why) {
         set_state(UPD_READY, NULL);
         log_printf("update: installed build %u", server_build);
     } else {
         set_state(UPD_FAILED, why);
     }
-    amExit();
-games:
-    if (!envIsHomebrew()) games_check(net, want_sha);
 out:
     net_ctx_free(net);
     s_busy = false;
@@ -388,6 +287,7 @@ out:
 
 void update_init(void) {
     LightLock_Init(&s_lock);
+    remove(APP_DIR "/games.json");  // 0.12.x kept the other games' builds here
     if (envIsHomebrew()) {
         s_shared.state = s_ui.state = UPD_OFF;  // .3dsx: development build
     }
