@@ -20,7 +20,7 @@ static unsigned s_reported_rev = ~0u;
 static bool s_busy;
 
 typedef struct {
-    char body[700];
+    char body[900];
     bool poll;        // ask for changes first
     cJSON* changes;   // what the dashboard changed (owned)
 } SyncJob;

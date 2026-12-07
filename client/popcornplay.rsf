@@ -144,6 +144,7 @@ AccessControlInfo:
    - ptm:sysm
    - ptm:u
    - soc:U
+   - ssl:C    # random numbers for the encryption of secure connections
    - y2r:u
 
 SystemControlInfo:
@@ -163,3 +164,4 @@ SystemControlInfo:
     ndm: 0x0004013000002b02
     ptm: 0x0004013000002202
     socket: 0x0004013000002e02
+    ssl: 0x0004013000002f02

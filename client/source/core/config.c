@@ -136,6 +136,7 @@ void config_load(void) {
     if (cJSON_IsBool(v = cJSON_GetObjectItemCaseSensitive(root, "autoplay"))) g_config.autoplay = cJSON_IsTrue(v);
     if (cJSON_IsBool(v = cJSON_GetObjectItemCaseSensitive(root, "playback_plus"))) g_config.playback_plus = cJSON_IsTrue(v);
     if (cJSON_IsBool(v = cJSON_GetObjectItemCaseSensitive(root, "ambient"))) g_config.ambient = cJSON_IsTrue(v);
+    if (cJSON_IsBool(v = cJSON_GetObjectItemCaseSensitive(root, "start_lists"))) g_config.start_lists = cJSON_IsTrue(v);
     if (cJSON_IsNumber(v = cJSON_GetObjectItemCaseSensitive(root, "dim_secs")))
         g_config.dim_secs = clamp_choice(v->valueint, DIM_SECS, DIM_CHOICES, 60);
     g_config.autopilot = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(root, "autopilot"));
@@ -178,6 +179,7 @@ static char* serialize(void) {
     cJSON_AddNumberToObject(root, "dim_secs", g_config.dim_secs);
     cJSON_AddBoolToObject(root, "playback_plus", g_config.playback_plus);
     cJSON_AddBoolToObject(root, "ambient", g_config.ambient);
+    cJSON_AddBoolToObject(root, "start_lists", g_config.start_lists);
     if (g_config.autopilot) cJSON_AddBoolToObject(root, "autopilot", true);  // keep dev runs scripted
     if (g_config.monkey) cJSON_AddBoolToObject(root, "monkey", true);
     char* text = cJSON_Print(root);
@@ -269,14 +271,14 @@ int config_settings_json(char* out, int cap) {
                     "\"sound_volume\":%d,\"hide_shorts\":%s,\"auto_update\":%s,\"battery_saver\":%s,"
                     "\"reduce_motion\":%s,\"skip_short\":%d,\"skip_long\":%d,\"skip_sponsors\":%s,"
                     "\"show_stats\":%s,\"console_lang\":\"%s\",\"sb_mode\":%d,\"sb_cats\":%d,\"autoplay\":%s,\"dim_secs\":%d,"
-                    "\"playback_plus\":%s,\"ambient\":%s",
+                    "\"playback_plus\":%s,\"ambient\":%s,\"start_lists\":%s",
                     g_config.quality, g_config.audio_lang, g_config.accent, g_config.theme,
                     g_config.sound_on ? "true" : "false", g_config.sound_volume, g_config.hide_shorts ? "true" : "false",
                     g_config.auto_update ? "true" : "false", g_config.battery_saver ? "true" : "false",
                     g_config.reduce_motion ? "true" : "false", g_config.skip_short, g_config.skip_long,
                     g_config.sb_mode != SB_OFF ? "true" : "false", g_config.show_stats ? "true" : "false", g_console_lang,
                     g_config.sb_mode, g_config.sb_cats, g_config.autoplay ? "true" : "false", g_config.dim_secs,
-                    g_config.playback_plus ? "true" : "false", g_config.ambient ? "true" : "false");
+                    g_config.playback_plus ? "true" : "false", g_config.ambient ? "true" : "false", g_config.start_lists ? "true" : "false");
 }
 
 static bool set_bool(bool* field, const cJSON* o, const char* key) {
@@ -309,6 +311,7 @@ bool config_apply_changes(const cJSON* c) {
     any |= set_bool(&g_config.autoplay, c, "autoplay");
     any |= set_bool(&g_config.playback_plus, c, "playback_plus");
     any |= set_bool(&g_config.ambient, c, "ambient");
+    any |= set_bool(&g_config.start_lists, c, "start_lists");
     const cJSON* sk = cJSON_GetObjectItemCaseSensitive(c, "skip_sponsors");
     if (cJSON_IsBool(sk) && !cJSON_GetObjectItemCaseSensitive(c, "sb_mode") && cJSON_IsTrue(sk) != (g_config.sb_mode != SB_OFF)) {
         g_config.sb_mode = cJSON_IsTrue(sk) ? SB_SKIP : SB_OFF;  // from an older dashboard

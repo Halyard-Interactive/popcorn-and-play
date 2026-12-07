@@ -1,12 +1,12 @@
-"""Popcorn & Play's sounds: real recordings from Kenney's public-domain packs (CC0, kenney.nl). The files
-used live in tools/sfx/kenney/ with Kenney's licences. The menus sound like the sister apps': cards laid
-down and slid, a book closed.
+"""Popcorn & Play's sounds: recordings of real things, all in the public domain. The parts used are in
+tools/sfx/recordings/, and SOURCES.md there says what each one is and where it came from.
 
 This turns them into what the 3DS plays: client/romfs/sfx/<name>.pcm, signed 16-bit little-endian mono at
-32 kHz. Each is trimmed of silence, levelled (the sounds you hear most are the quietest), and faded so
-nothing clicks. home_menu() mixes the HOME Menu's sound: popcorn popping, then the television's switch.
+32 kHz. Each is cut to its moment, levelled (the sounds you hear most are the quietest), and faded so nothing
+clicks. Nothing is made up or put together here, except that error() knocks twice and home_menu() lets the
+popcorn pop before the set is switched on, for the HOME Menu.
 
-To swap a sound, point its entry in CHOICE at another file and rebuild.
+To swap a sound, point its entry in CHOICE at another recording and rebuild.
 Run: python tools/import_sounds.py [--preview out.wav]   (needs ffmpeg)
 """
 
@@ -22,86 +22,94 @@ from pathlib import Path
 import numpy as np
 
 ROOT = Path(__file__).resolve().parent.parent
-SRC = ROOT / "tools" / "sfx" / "kenney"
+SRC = ROOT / "tools" / "sfx" / "recordings"
 OUT = ROOT / "client" / "romfs" / "sfx"
 RATE = 32000
 
-# Order must match client/source/core/sfx.h (Sfx enum). name -> (file, peak level in dBFS, seconds at most)
+# Order as in client/source/core/sfx.h. name -> (recording, from s, to s, peak in dBFS, fade out s, ffmpeg filter)
+SOFT = "lowpass=f=7000"
 CHOICE = {
-    "move": ("casino-audio/card-slide-2.ogg", -21.0, 0.25),    # every step through a list: barely there
-    "select": ("casino-audio/card-place-1.ogg", -12.0, 0.35),  # a choice
-    "back": ("rpg-audio/bookClose.ogg", -15.0, 0.40),
-    "tab": ("casino-audio/card-place-2.ogg", -15.0, 0.35),
-    "on": ("interface-sounds/toggle_001.ogg", -16.0, 1.0),
-    "off": ("interface-sounds/toggle_002.ogg", -17.0, 1.0),
-    "open": ("casino-audio/card-place-4.ogg", -14.0, 0.35),    # a screen or sheet opens...
-    "close": ("rpg-audio/bookClose.ogg", -18.0, 0.40),         # ...and closes
-    "refresh": ("casino-audio/card-fan-1.ogg", -17.0, 0.60),
-    "error": ("impact-sounds/impactWood_light_001.ogg", -14.0, 0.40),  # a knock, never alarming
-    "toast": ("interface-sounds/glass_003.ogg", -19.0, 1.0),   # a message appears
-    "tick": ("interface-sounds/tick_002.ogg", -22.0, 1.0),     # slider steps
-    "intro": ("interface-sounds/confirmation_004.ogg", -15.0, 1.5),  # the name lands
-    "pop1": ("impact-sounds/impactGeneric_light_000.ogg", -15.0, 0.20),  # popcorn
-    "pop2": ("impact-sounds/impactGeneric_light_001.ogg", -17.0, 0.20),
-    "pop3": ("impact-sounds/impactGeneric_light_003.ogg", -16.0, 0.20),
-    "lamp": ("interface-sounds/switch_001.ogg", -14.0, 0.30),  # the lamp's switch, and the television's
-    "tv": ("interface-sounds/switch_002.ogg", -12.0, 0.30),
+    "move": ("box", 0.045, 0.13, -25.0, 0.05, "highpass=f=120"),  # every step through a list: barely there
+    "select": ("deck_click", 0.08, 0.30, -10.5, 0.12, "highpass=f=90"),  # a choice: a tape deck's button
+    "back": ("deck_press", 0.165, 0.36, -17.0, 0.10, "highpass=f=90"),  # ...and the button coming back up
+    "tab": ("knob", 0.405, 0.60, -15.0, 0.12, "highpass=f=150," + SOFT),  # the next tab: a knob's next click
+    "on": ("flashlight_on", 0.060, 0.20, -8.0, 0.08, SOFT),
+    "off": ("flashlight_off", 0.325, 0.46, -8.0, 0.08, SOFT),
+    "open": ("deck_press", 0.035, 0.36, -16.0, 0.12, "highpass=f=90"),  # a sheet opens...
+    "close": ("deck_press", 0.165, 0.34, -20.0, 0.10, "highpass=f=90"),  # ...and closes
+    "refresh": ("ticket", 0.06, 0.33, -21.0, 0.08, "highpass=f=200"),  # a ticket torn off
+    "toast": ("pottery", 0.155, 0.95, -21.0, 0.55, "highpass=f=300"),  # a message appears
+    "tick": ("knob", 0.140, 0.19, -24.0, 0.03, "highpass=f=200," + SOFT),  # slider steps
+    "intro": ("glass_bell", 0.105, 2.30, -15.0, 1.40, "highpass=f=250"),  # the name lands
+    "pour": ("pour", 0.17, 1.62, -8.0, 0.35, "highpass=f=170,lowpass=f=5200"),  # popcorn into its bucket
+    "lamp": ("lamp", 0.095, 0.30, -11.0, 0.10, "highpass=f=120"),
+    "tv": ("power_on", 0.255, 2.10, -11.5, 1.10, "highpass=f=60"),  # the set: its switch, and the hum coming up
+    "curtain": ("cloth", 0.04, 0.83, -21.0, 0.15, "highpass=f=150"),
 }
 
 
-def decode(path: Path) -> np.ndarray:
+def decode(name: str, af: str = "anull") -> np.ndarray:
     ffmpeg = shutil.which("ffmpeg") or "ffmpeg"
-    raw = subprocess.run([ffmpeg, "-v", "error", "-i", str(path), "-ac", "1", "-ar", str(RATE), "-f", "s16le", "-"],
+    raw = subprocess.run([ffmpeg, "-v", "error", "-i", str(SRC / f"{name}.flac"), "-af", af, "-ac", "1", "-ar", str(RATE), "-f", "f32le", "-"],
                          capture_output=True, check=True).stdout  # fmt: skip
-    return np.frombuffer(raw, "<i2").astype(np.float64) / 32768.0
+    return np.frombuffer(raw, "<f4").astype(np.float64)
 
 
-def prepare(x: np.ndarray, peak_db: float, longest: float = 9.0) -> np.ndarray:
-    above = np.nonzero(np.abs(x) > 0.003)[0]
-    if len(above):
-        start = max(0, above[0] - int(RATE * 0.002))
-        x = x[start : above[-1] + int(RATE * 0.02)]
-    if len(x) > longest * RATE:
-        x = x[: int(longest * RATE)].copy()
-        n = int(RATE * 0.1)
-        x[-n:] *= np.linspace(1, 0, n)
-    x = x * (10 ** (peak_db / 20) / (np.max(np.abs(x)) or 1))
-    n = min(len(x), int(RATE * 0.008))  # fade out the last 8 ms
-    x[-n:] *= np.linspace(1, 0, n)
-    n = min(len(x), int(RATE * 0.001))  # and in over 1 ms
+def cut(x: np.ndarray, start: float, end: float, peak_db: float, fade: float) -> np.ndarray:
+    x = x[int(start * RATE) : int(end * RATE)].copy()
+    x *= 10 ** (peak_db / 20) / (np.max(np.abs(x)) or 1)
+    n = min(len(x), int(fade * RATE))
+    x[-n:] *= np.cos(np.linspace(0, math.pi / 2, n)) ** 2
+    n = min(len(x), int(RATE * 0.002))
     x[:n] *= np.linspace(0, 1, n)
     return x
 
 
-def home_menu() -> np.ndarray:
-    """Popcorn popping, quicker and then slower, and the television switched on."""
-    rnd = np.random.default_rng(7)
-    out = np.zeros(int(RATE * 2.2))
-    pops = [decode(SRC / f"impact-sounds/impactGeneric_light_00{i}.ogg") for i in range(4)]
+def sound(name: str) -> np.ndarray:
+    file, start, end, peak_db, fade, af = CHOICE[name]
+    return cut(decode(file, af), start, end, peak_db, fade)
 
-    def put(x: np.ndarray, at: float, peak_db: float, pitch: float = 1.0) -> None:
-        x = np.interp(np.arange(0, len(x) - 1, pitch), np.arange(len(x)), x)  # a little higher or lower
-        x = prepare(x, peak_db, 0.2)
+
+def error() -> np.ndarray:
+    """Two knocks on the box: no, but never alarming."""
+    box = decode("box", "highpass=f=120")
+    out = np.zeros(int(RATE * 0.36))
+    for at, peak_db in ((0.0, -16.0), (0.13, -18.0)):
+        k = cut(box, 0.045, 0.24, peak_db, 0.12)
         i = int(at * RATE)
-        out[i : i + len(x)] += x[: len(out) - i]
+        out[i : i + len(k)] += k
+    return out
 
-    for at in (0.05, 0.31, 0.46, 0.55, 0.66, 0.72, 0.83, 0.88, 0.97, 1.09, 1.16, 1.34, 1.52):
-        put(pops[rnd.integers(4)], at + rnd.uniform(-0.015, 0.015), rnd.uniform(-15, -9), rnd.uniform(0.9, 1.45))
-    put(decode(SRC / "interface-sounds/switch_002.ogg"), 1.80, -9)
+
+def home_menu() -> np.ndarray:
+    """Popcorn popping (the microwave's hum turned down between the pops), and the set switched on."""
+    out = np.zeros(int(RATE * 2.8))
+    pops = cut(decode("popping", "highpass=f=700,agate=threshold=0.05:ratio=6:range=0.03:attack=0.5:release=70"), 1.10, 2.95, -7.0, 0.5)
+    out[: len(pops)] += pops
+    tv = cut(decode("power_on", "highpass=f=60"), 0.255, 1.45, -9.0, 0.9)
+    i = int(1.55 * RATE)
+    out[i : i + len(tv)] += tv
     return np.clip(out, -0.9, 0.9)
 
 
 def main() -> None:
     OUT.mkdir(parents=True, exist_ok=True)
-    sounds = {}
-    for name, (file, peak_db, longest) in CHOICE.items():
-        x = prepare(decode(SRC / file), peak_db, longest)
-        sounds[name] = x
+    sounds = {name: sound(name) for name in CHOICE}
+    sounds["error"] = error()
+    for old in OUT.glob("*.pcm"):
+        if old.stem not in sounds:
+            old.unlink()
+    for name, x in sounds.items():
         (OUT / f"{name}.pcm").write_bytes(np.round(np.clip(x, -1, 1) * 32767).astype("<i2").tobytes())
-        print(f"{name:8s} {len(x) / RATE * 1000:5.0f} ms  peak {20 * math.log10(np.max(np.abs(x))):6.1f} dBFS  ({file})")
-    if "--preview" in sys.argv:  # every sound in a row, for listening on the PC
-        gap = np.zeros(int(RATE * 0.4))
-        allx = np.concatenate([np.concatenate([sounds[n], gap]) for n in CHOICE])
+        print(f"{name:8s} {len(x) / RATE * 1000:5.0f} ms  peak {20 * math.log10(np.max(np.abs(x))):6.1f} dBFS")
+    if "--preview" in sys.argv:  # the opening's sounds as it plays them, then every other one in a row
+        opening = np.zeros(int(RATE * 5.6))
+        for name, at in (("lamp", 0.62), ("pour", 1.22), ("tv", 2.36), ("intro", 3.08)):
+            i = int(at * RATE)
+            opening[i : i + len(sounds[name])] += sounds[name]
+        gap = np.zeros(int(RATE * 0.5))
+        rest = [np.concatenate([sounds[n], gap]) for n in ("move", "move", "select", "back", "tab", "on", "off", "open", "close", "refresh", "error", "toast", "curtain")]
+        allx = np.concatenate([opening, gap, *rest, home_menu()])
         with wave.open(sys.argv[sys.argv.index("--preview") + 1], "wb") as w:
             w.setnchannels(1)
             w.setsampwidth(2)

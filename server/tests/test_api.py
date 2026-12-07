@@ -160,6 +160,11 @@ def test_prepare_counts_nothing_until_start(paired, monkeypatch):
         def note_position(self, pos):
             return 0.0
 
+        steps = ["low", "std"]
+
+        def step(self, name):
+            return self
+
         async def _ensure_run(self, seg):
             return None
 

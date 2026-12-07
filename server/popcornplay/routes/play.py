@@ -20,6 +20,7 @@ from ..pairing import require_device
 
 router = APIRouter()
 auth = [Depends(require_device)]
+STEP = "^(|low|std|high|ultra|ultraplus)$"  # a step's name, or none
 AHEAD_WAIT = 2 * 1024 * 1024  # within this of the download, wait for it rather than fetch directly
 # Play waits this long for the account's view of the video (like, saved) and its SponsorBlock parts;
 # whatever isn't ready by then the 3DS fetches from /video/{id}/extras once the sound has started.
@@ -44,9 +45,11 @@ def _extras_task(video_id: str, skips: bool) -> asyncio.Future:
 @router.post("/play/{video_id}", dependencies=auth)
 async def play(request: Request, video_id: str, quality: str = Query("std", pattern="^(low|std|high|ultra|ultraplus|audio)$"),
                t: float = Query(-1), lang: str = Query("", max_length=12, pattern=r"^[A-Za-z-]*$"),
-               sb: int = Query(1, ge=0, le=1), prepare: int = Query(0, ge=0, le=1)) -> dict:  # fmt: skip
+               sb: int = Query(1, ge=0, le=1), prepare: int = Query(0, ge=0, le=1),
+               first: str = Query("", pattern=STEP)) -> dict:  # fmt: skip
     """Start a session. prepare=1 (Playback+): the 3DS is getting the video ready before Play is
-    pressed. Nothing goes in the history or to YouTube until it calls /play/{session}/start."""
+    pressed. Nothing goes in the history or to YouTube until it calls /play/{session}/start.
+    first: the step it will ask for first (see transcode: steps), when its connection is slow."""
     lang = lang.lower()
     extras = _extras_task(video_id, bool(sb))
     try:
@@ -63,7 +66,7 @@ async def play(request: Request, video_id: str, quality: str = Query("std", patt
         s.play_id = library.record_play(det, getattr(request.state, "device_id", 0))
         s.note_position(resume)
     # Start converting now, not when the first segment is asked for: saves a round trip and ffmpeg's start.
-    asyncio.ensure_future(_start_run(s, int(max(0, resume) // transcode.SEG)))
+    asyncio.ensure_future(_start_run(s.step(first), int(max(0, resume) // transcode.SEG)))
     # The account's view of this video was most likely fetched while it was highlighted; if not,
     # the sound doesn't wait for it.
     pending = False
@@ -80,6 +83,7 @@ async def play(request: Request, video_id: str, quality: str = Query("std", patt
         "segments": s.segments,
         "resume": int(max(0, resume)),
         "quality": s.profile_name,
+        "steps": s.steps,
         "video": {"w": transcode.CODED_W, "h": transcode.CODED_H, "vis_w": s.vis[0], "vis_h": s.vis[1],
                   "fps": s.fps, "kbps": s.profile.maxrate // 1000},  # fmt: skip
         "audio": {"rate": transcode.AUDIO_RATE, "channels": 2, "kbps": s.profile.abr, "lang": s.audio_lang},
@@ -164,20 +168,25 @@ async def _report_progress(video_id: str, position: float, final: bool) -> None:
 
 
 @router.get("/stream/{sid}/{n}", dependencies=auth)
-async def stream(sid: str, n: int) -> Response:
+async def stream(sid: str, n: int, q: str = Query("", pattern=STEP), start: int = Query(0, ge=0, alias="from"),
+                 size: int = Query(0, ge=0, alias="of")) -> Response:  # fmt: skip
+    """Segment n, in the step q. After a connection broke off: the rest of it, from a byte on ("from"), if
+    it's still the same segment (its size, "of"). Then the answer is 206, else the whole segment again."""
     s = transcode.session(sid)
     if s is None:
         raise HTTPException(status_code=410, detail="Session ended")
     t0 = time.time()
     try:
-        data = await s.segment(n)
+        data = await s.packed(q, n)
     except TimeoutError as e:
         raise HTTPException(status_code=503, detail="Still preparing", headers={"Retry-After": "1"}) from e
     except RuntimeError as e:
         raise HTTPException(status_code=500, detail=str(e)) from e
     if data is None:
         raise HTTPException(status_code=404, detail="Past the end")
-    return Response(content=data, media_type="application/octet-stream",
+    rest = 0 < start < len(data) and size == len(data)
+    return Response(content=data[start:] if rest else data, status_code=206 if rest else 200,
+                    media_type="application/octet-stream",
                     headers={"X-Wait-Ms": str(int((time.time() - t0) * 1000))})  # fmt: skip
 
 
@@ -353,7 +362,7 @@ async def up_next(video_id: str) -> dict:
 _warm_latest = ""
 
 
-QUALITY_KEYS = ["std", "low", "std", "high", "ultra", "audio", "ultraplus"]  # the 3DS's Quality setting (Auto plays std first)
+QUALITY_KEYS = ["high", "low", "std", "high", "ultra", "audio", "ultraplus"]  # the 3DS's Quality setting (Auto: High, from std up)
 
 
 def warm_for_device(video_id: str, device: int) -> None:
@@ -366,28 +375,29 @@ def warm_for_device(video_id: str, device: int) -> None:
     quality = QUALITY_KEYS[q] if isinstance(q, int) and 0 <= q < len(QUALITY_KEYS) else "std"
     lang = v.get("audio_lang") or ""
     lang = "" if lang == "orig" else (lang or v.get("console_lang") or "")
-    start_warm(video_id, quality, str(lang).lower()[:12], v.get("sb_mode", 1) != 0)
+    start_warm(video_id, quality, str(lang).lower()[:12], v.get("sb_mode", 1) != 0, "std" if q == 0 else "")
 
 
-def start_warm(video_id: str, quality: str, lang: str, sb: bool) -> None:
+def start_warm(video_id: str, quality: str, lang: str, sb: bool, first: str = "") -> None:
     global _warm_latest
     _warm_latest = video_id
     ytinfo.warm(video_id)
     _extras_task(video_id, sb)  # ready for Play
     if quality:
-        asyncio.ensure_future(_prewarm(video_id, quality, lang))
+        asyncio.ensure_future(_prewarm(video_id, quality, lang, first))
 
 
 @router.post("/video/{video_id}/warm", dependencies=auth)
 async def warm(video_id: str, quality: str = Query("", pattern="^(|low|std|high|ultra|ultraplus|audio)$"),
-               lang: str = Query("", max_length=12, pattern=r"^[A-Za-z-]*$"), sb: int = Query(1, ge=0, le=1)) -> dict:  # fmt: skip
+               lang: str = Query("", max_length=12, pattern=r"^[A-Za-z-]*$"), sb: int = Query(1, ge=0, le=1),
+               first: str = Query("", pattern=STEP)) -> dict:  # fmt: skip
     """The 3DS rested on this video: look it up now, and (when it says how it would play it)
     start the transcode, so Play starts at once."""
-    start_warm(video_id, quality, lang.lower(), bool(sb))
+    start_warm(video_id, quality, lang.lower(), bool(sb), first)
     return {"ok": True}
 
 
-async def _prewarm(video_id: str, quality: str, lang: str) -> None:
+async def _prewarm(video_id: str, quality: str, lang: str, first: str = "") -> None:
     for _ in range(200):  # wait for the lookup (on its own worker), while this is still the latest
         if _warm_latest != video_id:
             return
@@ -401,6 +411,6 @@ async def _prewarm(video_id: str, quality: str, lang: str) -> None:
     d = ytinfo.cached(video_id) or {}
     start = int(_resume_point(video_id, float(d.get("duration") or 0)) // transcode.SEG)
     try:
-        await transcode.prewarm(video_id, quality, lang, start)
+        await transcode.prewarm(video_id, quality, lang, start, first)
     except Exception as e:  # noqa: BLE001
         print(f"[play] getting {video_id} ready failed: {e!r}", flush=True)

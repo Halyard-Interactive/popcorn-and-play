@@ -38,7 +38,7 @@
 
 typedef enum { K_SWITCH, K_SLIDER, K_ACCENT, K_CHOICE, K_VALUE, K_ACTION, K_INFO } Kind;
 typedef enum {
-    R_ACCOUNT, R_SOUND, R_VOLUME, R_ACCENT, R_THEME, R_MOTION, R_QUALITY, R_AUDIO, R_SKIPS, R_SKIPL, R_AUTOPLAY,
+    R_ACCOUNT, R_SOUND, R_VOLUME, R_ACCENT, R_THEME, R_MOTION, R_START, R_QUALITY, R_AUDIO, R_SKIPS, R_SKIPL, R_AUTOPLAY,
     R_PLUS, R_AMBIENT, R_DIM, R_BATTERY, R_SBMODE, R_SBCATS, R_SHORTS, R_HISTORY, R_SERVER, R_AWAY, R_ADDRESS, R_PAIR, R_AUTOUPD, R_CHECKUPD, R_CACHE, R_METER, R_ABOUT,
     R_COUNT
 } RowId;
@@ -61,6 +61,8 @@ static const RowDef ROWS[R_COUNT] = {
     [R_ACCENT] = {K_ACCENT, "Sound and look", "Highlight", {"The colour of whatever you're on"}},
     [R_THEME] = {K_CHOICE, "Sound and look", "Background", {"The living room, or a pattern in its place"}},
     [R_MOTION] = {K_SWITCH, "Sound and look", "Less motion", {"No curtain, no sliding, no drifting backgrounds"}},
+    [R_START] = {K_SWITCH, "Sound and look", "Start with videos",
+                 {"The app opens on your videos, with New, Search, Later, History and Saved along the bottom", "B there goes to the title screen"}},
     [R_QUALITY] = {K_CHOICE, "Playback", "Quality", {NULL}},
     [R_AUDIO] = {K_CHOICE, "Playback", "Audio language", {"The soundtrack to play when a video has several"}},
     [R_SKIPS] = {K_CHOICE, "Playback", "ZL and ZR", {NULL}},
@@ -68,8 +70,8 @@ static const RowDef ROWS[R_COUNT] = {
     [R_AUTOPLAY] = {K_SWITCH, "Playback", "Autoplay",
                     {"When a video ends, the first one in Up next plays", "A countdown shows first: B cancels it"}},
     [R_PLUS] = {K_SWITCH, "Playback", "Playback+",
-                {"The video you're on gets ready, so Play starts at once", "Loads further ahead, and skips back at once",
-                 "On slow Wi-Fi it lowers the quality instead of stopping"}},
+                {"The video you're on gets ready, so Play starts at once", "Loads a minute ahead, and skips back at once",
+                 "On slow Wi-Fi the quality goes down for a while instead of stopping"}},
     [R_AMBIENT] = {K_SWITCH, "Playback", "Ambient light",
                    {"The video's light glows around the picture and falls on the table below"}},
     [R_DIM] = {K_CHOICE, "Playback", "Dim lower screen", {"During a video, the lower screen dims when nothing is pressed"}},
@@ -196,6 +198,7 @@ static bool switch_value(int r) {
         case R_SHORTS: return g_config.hide_shorts;
         case R_AUTOUPD: return g_config.auto_update;
         case R_MOTION: return g_config.reduce_motion;
+        case R_START: return g_config.start_lists;
         case R_AUTOPLAY: return g_config.autoplay;
         case R_BATTERY: return g_config.battery_saver;
         case R_PLUS: return g_config.playback_plus;
@@ -318,8 +321,8 @@ static int opt_bullets(int r, int i, char out[][112], int max) {
         i = QUALITY_ORDER[i];
         const QualityDef* q = &QUALITY[i];
         if (i == QUALITY_AUTO) {
-            B("Starts at Standard, or High on fast Wi-Fi");
-            B("Steps down if a video keeps stopping");
+            B("High when your Wi-Fi is fast enough, and less when it isn't");
+            B("It changes during a video without stopping it");
         } else if (i == QUALITY_AUDIO) {
             B("Just the sound, with the video's picture on the screen");
             B("Starts sooner, and keeps going on weak Wi-Fi");
@@ -578,6 +581,7 @@ static void set_switch(int r, bool on) {
         case R_SHORTS: g_config.hide_shorts = on; break;
         case R_AUTOUPD: g_config.auto_update = on; break;
         case R_MOTION: g_config.reduce_motion = on; break;
+        case R_START: g_config.start_lists = on; break;
         case R_AUTOPLAY: g_config.autoplay = on; break;
         case R_BATTERY: g_config.battery_saver = on; break;
         case R_PLUS: g_config.playback_plus = on; break;

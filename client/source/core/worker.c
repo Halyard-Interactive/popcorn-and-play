@@ -41,6 +41,9 @@ static Job s_done[DONE_CAP];
 static int s_done_head, s_done_count;
 static LightLock s_lock;
 static volatile bool s_quit;
+static bool (*s_busy)(void);
+
+void workers_wait_while(bool (*busy)(void)) { s_busy = busy; }
 
 static Worker* owner(JobQueue q) {
     for (int w = 0; w < NWORKERS; w++)
@@ -71,10 +74,15 @@ static void worker_thread(void* arg) {
         LightSemaphore_Acquire(&w->sem, 1);
         if (s_quit) break;
         Job job;
-        bool got = false;
-        LightLock_Lock(&s_lock);
-        for (int i = 0; i < 2 && !got; i++) got = ring_pop(&s_queues[w->queues[i]], &job);
-        LightLock_Unlock(&s_lock);
+        bool got = false, more = true;
+        while (!got && more && !s_quit) {
+            bool wait = s_busy && s_busy();
+            LightLock_Lock(&s_lock);
+            got = ring_pop(&s_queues[w->queues[0]], &job) || (!wait && ring_pop(&s_queues[w->queues[1]], &job));
+            more = s_queues[w->queues[1]].count > 0;
+            LightLock_Unlock(&s_lock);
+            if (!got && more) svcSleepThread(60 * 1000 * 1000);
+        }
         if (!got) continue;
         if (job.run) job.run(job.arg, net);
         if (job.done) {

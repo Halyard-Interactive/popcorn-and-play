@@ -16,12 +16,15 @@
 #include "../core/net.h"
 #include "../core/offline.h"
 #include "../core/sfx.h"
+#include "../core/worker.h"
+#include "steps.h"
 #include "sync.h"
 
-#define NSEG 12           // segments held in memory, at most (Playback+; 5 without)
-#define NSEG_BASIC 5
-#define AHEAD_MS 12000    // load this far ahead of the playhead
-#define AHEAD_PLUS_MS 24000  // ...with Playback+
+#define NSEG 24           // segments held in memory, at most (Playback+; 7 without)
+#define NSEG_BASIC 7
+#define SEG_BYTES (30 * 1024 * 1024)  // ...and at most this much
+#define AHEAD_MS 20000    // load this far ahead of the playhead
+#define AHEAD_PLUS_MS 60000  // ...with Playback+: Wi-Fi can be gone for a quarter of a minute and nobody notices
 #define KEEP_BEHIND 3     // Playback+: segments already played that stay, so skipping back is instant
 #define AHEAD_AUDIO_MS 16000  // sound only: segments are small, keep more in hand
 #define NFRAMES 8         // decoded frames in flight
@@ -38,7 +41,10 @@
 #define START_FRAMES_PLUS 2      // Playback+: starts as soon as a couple of pictures are ready
 #define START_AUDIO_PLUS_MS 200
 #define START_AUDIO_ONLY_MS 160  // sound alone: no picture to line up, start sooner
-#define REBUFFER_MS 4000         // after a stall: wait until this much more is loaded, so it doesn't stall again at the next segment
+#define WAIT_MOST_S 25.0         // loading for this long with a segment in hand: play what there is
+#define FIRST_BYTE_MS 25000.0f   // a segment the PC may have to make first...
+#define NEXT_BYTE_MS 8000.0f     // ...and one it should have ready
+#define LOST_AFTER_S 45.0        // no answer at all for this long: say so
 #define PROGRESS_EVERY 15.0f
 
 #define TRANSFER_FLAGS                                                                                    \
@@ -64,6 +70,7 @@ typedef struct {
     CtsSegment cts;
     CtsCursor vcur, acur;
     bool vdone, adone;
+    int step;  // the quality it came in (steps.h), -1: the session's only one
 } Seg;
 
 typedef struct {
@@ -92,7 +99,11 @@ static struct {
     volatile bool parked;     // ...and says so (with the hardware decoder shut down)
     volatile bool audio_parked;  // the sound thread too (it stops feeding the DSP)
     volatile bool suspended;       // away (HOME menu, sleep, an applet): pause and restart on return
-    bool rebuffer;                 // stalled: resume only with REBUFFER_MS loaded ahead
+    bool rebuffer;                 // ran out: goes on only with a good part loaded ahead (steps_start_ms)
+    u64 wait_from;                 // since when it's loading
+    bool has_steps;                // the PC makes a video in several qualities at once
+    Steps steps;
+    size_t seg_bytes;              // held in seg[]
     volatile bool resume_pending;  // back: player_update does the pause and restart
     bool reseek;              // ...and on resume, start again from a keyframe at the same point
     char open_id[16];
@@ -107,6 +118,7 @@ static struct {
     void* prep_seg;
     size_t prep_seg_len;
     int prep_seg_n;
+    int prep_step;
     float prep_seg_ms;
     bool prep_wait;  // ...or it's still on its way: the loader waits for it rather than asking again
     bool local;           // a download from the SD card: segments come from local_dir, no server
@@ -144,7 +156,27 @@ static struct {
 // Playback+ (see "getting a video ready before Play" below).
 enum { PREP_TAKE_NONE, PREP_TAKE_GOT, PREP_TAKE_WAIT };
 static int prep_take(const char* id, const char* quality, char** json, size_t* json_len, void** seg, size_t* seg_len,
-                     int* seg_n, float* seg_ms);
+                     int* seg_n, int* step, float* seg_ms);
+
+// The speed of this connection, as the last videos found it (0: not known). Home and away are two connections.
+static volatile float s_known_kbps;
+static volatile bool s_known_remote;
+
+static double now_s(void) { return (double)svcGetSystemTick() / SYSCLOCK_ARM11; }
+
+static bool s_ndm;  // the Wi-Fi service that keeps StreetPass and the like waiting is open
+
+static float known_kbps(void) { return s_known_remote == net_using_remote() ? s_known_kbps : 0; }
+
+static void learn_kbps(float kbps) {
+    s_known_kbps = kbps;
+    s_known_remote = net_using_remote();
+}
+
+static void steps_for(Steps* s, const char* quality) { steps_begin(s, step_index(quality), known_kbps(), net_using_remote(), now_s()); }
+
+// The quality may follow the connection: with Playback+, or on Auto.
+static bool may_step(void) { return g_config.playback_plus || g_config.quality == QUALITY_AUTO; }
 
 static C3D_Tex s_tex;
 static Tex3DS_SubTexture s_sub;
@@ -161,6 +193,7 @@ static bool s_timing_logged;
 static Seg* seg_at(int k) { return &P.seg[(P.seg_head + k) % NSEG]; }
 
 static void seg_free(Seg* s) {
+    P.seg_bytes -= s->len;
     free(s->data);
     memset(s, 0, sizeof *s);
 }
@@ -280,8 +313,11 @@ static bool do_open(NetCtx* net, const char* id, const char* quality, float t, u
     bool ok = true;
     if (!ready) {
         char path[160];
-        snprintf(path, sizeof path, "/play/%s?quality=%s&t=%.0f&lang=%s&sb=%d", id, quality, t, config_audio_lang(),
-                 g_config.sb_mode != SB_OFF ? 1 : 0);
+        LightLock_Lock(&P.mx);
+        int first = may_step() && step_index(quality) >= 0 ? P.steps.cur : -1;
+        LightLock_Unlock(&P.mx);
+        snprintf(path, sizeof path, "/play/%s?quality=%s&t=%.0f&lang=%s&sb=%d&first=%s", id, quality, t, config_audio_lang(),
+                 g_config.sb_mode != SB_OFF ? 1 : 0, first >= 0 ? STEP_NAME[first] : "");
         ok = net_post(net, path, "application/json", "", 0, &r, 30000);
         if (!ok && net_stopped(&r)) {  // stopped for the HOME menu: ask again once the app is back
             http_resp_free(&r);
@@ -305,6 +341,7 @@ static bool do_open(NetCtx* net, const char* id, const char* quality, float t, u
         return false;
     }
     copy_str(P.sid, sizeof P.sid, root, "session");
+    P.has_steps = cJSON_GetArraySize(cJSON_GetObjectItemCaseSensitive(root, "steps")) > 1;
     if (mode == OPEN_SWITCH) {
         // Same video, another quality: what's on screen stays; only how it's coded changes.
         PlayerInfo* in = &P.info;
@@ -377,9 +414,31 @@ static bool do_open(NetCtx* net, const char* id, const char* quality, float t, u
     return true;
 }
 
+// Small things for the PC that the video never waits for: they go over the workers' connection.
+typedef struct {
+    char path[96];
+    char id[16];
+    unsigned gen;
+} SmallJob;
+
+static void small_run(void* arg, NetCtx* net) {
+    HttpResp r;
+    net_post(net, ((SmallJob*)arg)->path, "text/plain", "", 0, &r, 6000);
+    http_resp_free(&r);
+}
+
+static void small_post(const char* sid, const char* what, float position) {
+    SmallJob* j = calloc(1, sizeof *j);
+    if (!j) return;
+    snprintf(j->path, sizeof j->path, "/play/%s/%s?position=%.0f", sid, what, position);
+    if (!job_submit(Q_API, small_run, free, j)) free(j);
+}
+
 // What Play didn't wait for (see the server's /video/{id}/extras): like, saved, subscribed,
-// SponsorBlock parts. Fetched once the first segment is in.
-static void fetch_extras(NetCtx* net, const char* id, unsigned gen) {
+// SponsorBlock parts. Asked for once the first segment is in. The PC may take seconds to find them out.
+static void extras_run(void* arg, NetCtx* net) {
+    const char* id = ((SmallJob*)arg)->id;
+    unsigned gen = ((SmallJob*)arg)->gen;
     char path[96];
     snprintf(path, sizeof path, "/video/%s/extras?sb=%d", id, g_config.sb_mode != SB_OFF ? 1 : 0);
     HttpResp r;
@@ -415,7 +474,7 @@ static void fetch_extras(NetCtx* net, const char* id, unsigned gen) {
 }
 
 // A downloaded segment into the queue. True: kept (data now belongs to the player). broken: unreadable.
-static bool seg_keep(void* data, size_t len, int n, unsigned gen, float ms, bool* broken) {
+static bool seg_keep(void* data, size_t len, int n, int step, unsigned gen, float ms, bool* broken) {
     Seg s;
     memset(&s, 0, sizeof s);
     *broken = !cts_parse(data, len, &s.cts);
@@ -424,6 +483,7 @@ static bool seg_keep(void* data, size_t len, int n, unsigned gen, float ms, bool
         crumb("play: segment %d, %u bytes, %lu frames", n, (unsigned)len, (unsigned long)s.cts.nvideo);
     s.data = data;  // frames are read in place
     s.len = len;
+    s.step = step;
     cts_cursor_video(&s.cts, &s.vcur);
     cts_cursor_audio(&s.cts, &s.acur);
     bool kept = false;
@@ -432,11 +492,16 @@ static bool seg_keep(void* data, size_t len, int n, unsigned gen, float ms, bool
         if (!s_t_segment) s_t_segment = svcGetSystemTick();
         *seg_at(P.seg_count) = s;
         P.seg_count++;
+        P.seg_bytes += len;
         P.next_seg = n + 1;
         P.loaded_until = s.cts.start_ms + 4000;
         if (s.cts.flags & CTS_LAST) P.eof = true;
         P.st.fetch_ms = ms;
-        P.st.net_kbps = P.st.net_kbps * 0.6f + (len * 8.0f / fmaxf(ms, 1.0f)) * 0.4f;
+        if (!P.local) {
+            steps_got(&P.steps, step >= 0 ? step : step_index(P.info.quality), len, ms);
+            learn_kbps(steps_kbps(&P.steps));
+        }
+        P.st.net_kbps = P.local ? 0 : steps_kbps(&P.steps);
         P.st.media_kbps = P.st.media_kbps * 0.6f + (len * 8.0f / 4000.0f) * 0.4f;
         P.st.epoch = (int)s.cts.epoch;
         P.st.segment = n;
@@ -503,7 +568,7 @@ static void local_segment(const char* dir, int n, unsigned gen, int* fails) {
     bool ok = data && fseek(s_lfile, (long)off, SEEK_SET) == 0 && fread(data, 1, len, s_lfile) == len;
     float ms = (float)((svcGetSystemTick() - t0) / CPU_TICKS_PER_MSEC);
     bool broken = !ok;
-    if (ok && seg_keep(data, len, n, gen, ms, &broken)) data = NULL;
+    if (ok && seg_keep(data, len, n, -1, gen, ms, &broken)) data = NULL;
     free(data);
     if (broken && ++*fails > 3) {
         LightLock_Lock(&P.mx);
@@ -512,14 +577,57 @@ static void local_segment(const char* dir, int n, unsigned gen, int* fails) {
     }
 }
 
+// The connection is good again (caller holds P.mx): what's loaded well ahead in a lower quality is fetched
+// again in the better one, so the picture doesn't stay soft for as long as that lasts.
+static bool drop_lower(int step) {
+    double soon = (P.clock ? P.media_now : P.resume_media) + 12000;
+    int k = 0;
+    while (k < P.seg_count && (seg_at(k)->cts.start_ms < soon || seg_at(k)->step >= step)) k++;
+    if (k == 0 || k == P.seg_count) return false;
+    P.next_seg = (int)seg_at(k)->cts.segment;
+    P.loaded_until = seg_at(k)->cts.start_ms;
+    for (int i = k; i < P.seg_count; i++) seg_free(seg_at(i));
+    P.seg_count = k;
+    return true;
+}
+
+// While a segment comes in: is it still the right one to wait for?
+typedef struct {
+    unsigned gen;
+    int step;
+} Coming;
+
+static bool keep_coming(const NetPiece* p, void* user) {
+    const Coming* c = user;
+    LightLock_Lock(&P.mx);
+    bool keep = c->gen == P.gen;  // another video or a seek: not this one any more
+    if (keep && c->step >= 0 && p->first) {
+        float ms = (float)((svcGetSystemTick() - p->first) / CPU_TICKS_PER_MSEC);
+        float ahead = (float)((P.loaded_until - (P.clock ? P.media_now : P.resume_media)) / 1000.0);
+        if (P.state != PL_PAUSED) keep = !steps_give_up(&P.steps, c->step, p->len, p->size, ms, ahead, now_s());
+    }
+    LightLock_Unlock(&P.mx);
+    return keep;
+}
+
 static void loader_thread(void* arg) {
     (void)arg;
+    // While the app is open, the console's own Wi-Fi errands (StreetPass, background downloads) wait.
+    Result nrc = ndmuInit();
+    s_ndm = R_SUCCEEDED(nrc);
+    if (s_ndm) nrc = NDMU_EnterExclusiveState(NDM_EXCLUSIVE_STATE_INFRASTRUCTURE);
+    log_printf("net: the Wi-Fi to ourselves: 0x%08lX", (unsigned long)nrc);
     NetCtx* net = net_ctx_new();
+    NetPiece piece;  // the segment on its way
+    memset(&piece, 0, sizeof piece);
+    unsigned piece_gen = 0;
+    int piece_n = -1, piece_step = -1, last_step = -2;
+    double failing = 0;  // since when nothing gets through
     int fails = 0;
     float next_progress = 0;
     u64 start_tick = svcGetSystemTick();
     while (!P.quit) {
-        float now_s = (float)((svcGetSystemTick() - start_tick) / (double)SYSCLOCK_ARM11);
+        float clock_s = (float)((svcGetSystemTick() - start_tick) / (double)SYSCLOCK_ARM11);
         LightLock_Lock(&P.mx);
         unsigned gen = P.gen;
         bool stop = P.stop_pending;
@@ -538,9 +646,10 @@ static void loader_thread(void* arg) {
         char* prep_json = NULL;
         size_t prep_json_len = 0, prep_seg_len = 0;
         void* prep_seg = NULL;
-        int prep_seg_n = 0;
+        int prep_seg_n = 0, prep_step = -1;
         float prep_seg_ms = 0;
         if (open) {  // taken with the open it belongs to
+            prep_step = P.prep_step;
             prep_json = P.prep_json;
             prep_json_len = P.prep_json_len;
             prep_seg = P.prep_seg;
@@ -564,9 +673,13 @@ static void loader_thread(void* arg) {
         PlayerState state = P.state;
         int ahead = P.info.audio_only ? AHEAD_AUDIO_MS : g_config.playback_plus ? AHEAD_PLUS_MS : AHEAD_MS;
         if (P.info.audio_only && g_config.playback_plus) ahead = AHEAD_AUDIO_MS * 2;
-        bool want = (sid[0] || P.local) && !P.eof && P.seg_count < seg_cap() && state >= PL_BUFFERING && state <= PL_PAUSED &&
-                    P.loaded_until - (P.clock ? P.media_now : P.resume_media) < ahead;
-        int n = P.next_seg;
+        double loaded = P.loaded_until - (P.clock ? P.media_now : P.resume_media);
+        bool want = (sid[0] || P.local) && !P.eof && P.seg_count < seg_cap() && (P.seg_bytes < SEG_BYTES || P.seg_count < 3) &&
+                    state >= PL_BUFFERING && state <= PL_PAUSED && loaded < ahead;
+        int n = P.next_seg, step = -1;
+        if (want && !P.local && P.has_steps && may_step() && !P.info.audio_only)
+            step = steps_next(&P.steps, (float)(loaded / 1000.0), ahead / 1000.0f, now_s());
+        if (step >= 0 && steps_plenty(&P.steps) && drop_lower(step)) n = P.next_seg;
         float pos = (float)((P.clock ? P.media_now : P.resume_media) / 1000.0);
         LightLock_Unlock(&P.mx);
 
@@ -580,9 +693,9 @@ static void loader_thread(void* arg) {
         if (open && prep_wait) {
             // Play came while this video was being got ready: that answer is on its way (the server
             // is already converting), so wait for it rather than open a second session.
-            for (int i = 0; i < 500 && !P.quit; i++) {
+            for (int i = 0; i < 2000 && !P.quit; i++) {
                 int k = prep_take(id, quality, &prep_json, &prep_json_len, &prep_seg, &prep_seg_len, &prep_seg_n,
-                                  &prep_seg_ms);
+                                  &prep_step, &prep_seg_ms);
                 if (k != PREP_TAKE_WAIT) break;
                 LightLock_Lock(&P.mx);
                 bool moved = gen != P.gen;
@@ -597,6 +710,8 @@ static void loader_thread(void* arg) {
         }
         if (open) {
             fails = 0;
+            failing = 0;
+            last_step = -2;
             bool opened = do_open(net, id, quality, open_t, gen, open_mode, prep_json, prep_json_len);
             if (opened && prep_json && local) {
                 log_printf("play: %s from the SD card", id);
@@ -604,35 +719,30 @@ static void loader_thread(void* arg) {
                 // Started from what was got ready: the first segment is already here, so the
                 // decoders start now. Then the server counts the play (history, YouTube).
                 bool broken = false;
-                if (prep_seg && seg_keep(prep_seg, prep_seg_len, prep_seg_n, gen, prep_seg_ms, &broken)) prep_seg = NULL;
+                if (prep_seg && seg_keep(prep_seg, prep_seg_len, prep_seg_n, prep_step, gen, prep_seg_ms, &broken)) {
+                    prep_seg = NULL;
+                    last_step = prep_step;
+                }
                 LightLock_Lock(&P.mx);
                 char psid[24];
                 snprintf(psid, sizeof psid, "%s", P.sid);
                 float at = (float)(P.resume_media / 1000.0);
                 LightLock_Unlock(&P.mx);
                 log_printf("play: %s started from the copy got ready ahead%s", id, prep_seg ? " (segment not used)" : "");
-                char path[96];
-                snprintf(path, sizeof path, "/play/%s/start?position=%.0f", psid, at);
-                HttpResp sr;
-                net_post(net, path, "text/plain", "", 0, &sr, 6000);
-                http_resp_free(&sr);
+                small_post(psid, "start", at);
             }
             free(prep_seg);
             free(prep_json);
-            next_progress = now_s + PROGRESS_EVERY;
+            next_progress = clock_s + PROGRESS_EVERY;
             continue;
         }
-        if (local && state == PL_PLAYING && now_s >= next_progress) {  // a download: where you are, on the card
-            next_progress = now_s + PROGRESS_EVERY;
+        if (local && state == PL_PLAYING && clock_s >= next_progress) {  // a download: where you are, on the card
+            next_progress = clock_s + PROGRESS_EVERY;
             offline_save_position(id[0] ? id : P.info.id, quality, pos);
         }
-        if (sid[0] && state == PL_PLAYING && now_s >= next_progress) {
-            next_progress = now_s + PROGRESS_EVERY;
-            char path[96];
-            snprintf(path, sizeof path, "/play/%s/progress?position=%.0f", sid, pos);
-            HttpResp r;
-            net_post(net, path, "text/plain", "", 0, &r, 4000);
-            http_resp_free(&r);
+        if (sid[0] && state == PL_PLAYING && clock_s >= next_progress) {
+            next_progress = clock_s + PROGRESS_EVERY;
+            small_post(sid, "progress", pos);
         }
         if (!want) {
             svcSleepThread(20 * 1000 * 1000);
@@ -643,18 +753,26 @@ static void loader_thread(void* arg) {
             local_segment(local_dir, n, gen, &fails);
             continue;
         }
-        char path[64];
-        snprintf(path, sizeof path, "/stream/%s/%d", sid, n);
-        HttpResp r;
-        u64 t0 = svcGetSystemTick();
-        bool ok = net_get(net, path, &r, 45000);
-        float ms = (float)((svcGetSystemTick() - t0) / CPU_TICKS_PER_MSEC);
-        if (ok) {
+        if (piece.data && (piece_gen != gen || piece_n != n || (piece_step != step && piece.len < piece.size / 2)))
+            net_piece_free(&piece);  // not the one wanted any more (one that's half here is finished first)
+        if (!piece.data) {
+            net_piece_free(&piece);
+            piece_gen = gen;
+            piece_n = n;
+            piece_step = step;
+        }
+        char path[96];
+        snprintf(path, sizeof path, "/stream/%s/%d?q=%s", sid, n, piece_step >= 0 ? STEP_NAME[piece_step] : "");
+        Coming coming = {gen, piece_step};
+        size_t had = piece.len;
+        bool fresh = piece_step != last_step || n == P.start_seg;  // the PC may have to start making it
+        if (net_get_piece(net, path, &piece, fresh ? FIRST_BYTE_MS : NEXT_BYTE_MS, keep_coming, &coming)) {
             bool broken = false;
-            if (seg_keep(r.data, r.len, n, gen, ms, &broken)) r.data = NULL;  // kept: read in place
+            size_t len = piece.len;
+            if (seg_keep(piece.data, len, n, piece_step, gen, piece.ms, &broken)) piece.data = NULL;  // kept: read in place
+            net_piece_free(&piece);
             if (broken) {
-                log_printf("player: segment %d unreadable (%u bytes)", n, (unsigned)r.len);
-                http_resp_free(&r);
+                log_printf("player: segment %d unreadable (%u bytes)", n, (unsigned)len);
                 if (++fails > 3) {
                     LightLock_Lock(&P.mx);
                     if (gen == P.gen) set_error("The server sent a broken video segment");
@@ -663,33 +781,62 @@ static void loader_thread(void* arg) {
                 continue;
             }
             fails = 0;
+            failing = 0;
             LightLock_Lock(&P.mx);
             bool extras = P.extras_pending && gen == P.gen;
             P.extras_pending = false;
+            if (last_step >= 0 && piece_step >= 0 && piece_step != last_step) {
+                P.st.steps++;
+                log_printf("player: %s from %d s on (%.0f kbps, %.0f s loaded)", STEP_NAME[piece_step], n * 4,
+                           steps_kbps(&P.steps), (P.loaded_until - (P.clock ? P.media_now : P.resume_media)) / 1000.0);
+            }
             LightLock_Unlock(&P.mx);
-            if (extras) fetch_extras(net, id[0] ? id : P.info.id, gen);  // the sound has what it needs first
-        } else if (r.status == 404) {
+            last_step = piece_step;
+            if (extras) {
+                SmallJob* j = calloc(1, sizeof *j);
+                if (j) {
+                    snprintf(j->id, sizeof j->id, "%s", id[0] ? id : P.info.id);
+                    j->gen = gen;
+                    if (!job_submit(Q_API, extras_run, free, j)) free(j);
+                }
+            }
+            continue;
+        }
+        long status = piece.status;
+        bool moved = piece.len > had;
+        if (piece.given_up || (status >= 400 && status != 503)) {
+            if (piece.given_up && gen == P.gen) log_printf("player: segment %d in %s was too slow, %u of %u bytes", n, piece_step >= 0 ? STEP_NAME[piece_step] : "-",
+                                           (unsigned)piece.len, (unsigned)piece.size);
+            net_piece_free(&piece);
+            if (!status || status == 200 || status == 206) continue;
+        }
+        if (status == 404) {
             LightLock_Lock(&P.mx);
             if (gen == P.gen) P.eof = true;
             LightLock_Unlock(&P.mx);
-        } else if (r.status == 410) {
+        } else if (status == 410) {
             log_printf("player: session expired, reopening at segment %d", n);
             do_open(net, id[0] ? id : P.info.id, quality[0] ? quality : "std", n * 4.0f, gen, OPEN_RESUME, NULL, 0);
-        } else if (r.status == 503) {
+        } else if (status == 503) {
             svcSleepThread(300 * 1000 * 1000);
-        } else if (net_stopped(&r)) {
+        } else if (piece.held) {
             // Stopped for the HOME menu: the same segment again once the app is back.
         } else {
-            log_printf("player: segment %d failed: HTTP %ld curl %d", n, r.status, r.curl_code);
-            if (++fails > 5) {
-                LightLock_Lock(&P.mx);
-                if (gen == P.gen) set_error(r.status >= 500 ? "The server couldn't prepare this video" : "Lost the connection to the server");
-                LightLock_Unlock(&P.mx);
-            }
-            svcSleepThread(500 * 1000 * 1000);
+            // The connection broke off or went quiet: what's here stays, the rest comes over a new one.
+            log_printf("player: segment %d %s at %u of %u bytes (HTTP %ld, curl %d)", n, piece.quiet ? "went quiet" : "broke off", (unsigned)piece.len,
+                       (unsigned)piece.size, status, piece.curl_code);
+            if (moved) failing = 0;
+            else if (failing == 0) failing = now_s();
+            bool lost = failing > 0 && now_s() - failing > LOST_AFTER_S;
+            LightLock_Lock(&P.mx);
+            P.st.resumed++;
+            if (gen == P.gen && P.state == PL_BUFFERING && (lost || (status >= 500 && ++fails > 5)))
+                set_error(status >= 500 ? "The server couldn't prepare this video" : "Lost the connection to the server");
+            LightLock_Unlock(&P.mx);
+            if (!piece.quiet) svcSleepThread(500 * 1000 * 1000);
         }
-        http_resp_free(&r);
     }
+    net_piece_free(&piece);
     net_ctx_free(net);
 }
 
@@ -831,6 +978,10 @@ static void video_thread(void* arg) {
             continue;
         }
         CtsVideoFrame f;
+        if (s->vcur.index == 0 && s->cts.fps_den > 0 && s->cts.nvideo > 0) {  // it may come in another step
+            P.info.fps = s->cts.fps_num / s->cts.fps_den;
+            snprintf(P.info.step, sizeof P.info.step, "%s", s->step >= 0 ? STEP_NAME[s->step] : P.info.quality);
+        }
         if (!cts_next_video(&s->cts, &s->vcur, &f)) {
             s->vdone = true;
             segs_trim();
@@ -899,6 +1050,8 @@ static void audio_thread(void* arg) {
     int dec_len = 0, dec_off = 0;  // decoded stereo samples waiting
     double dec_pts = 0;            // media ms of dec[dec_off]
     double expect_pts = -1e9;      // where the next MP3 frame should start
+    double heard_to = -1e9;        // another step's sound begins a little before this: skip to here
+    int from_run = -1, run = -1;   // the conversion the sound so far came from, and this frame's
     int fill = 0;                  // samples in the wave being filled
     double fill_pts = 0;
     unsigned gen = ~0u;
@@ -918,7 +1071,8 @@ static void audio_thread(void* arg) {
             ndspChnWaveBufClear(AUDIO_CH);
             P.qhead = P.qcount = 0;
             dec_len = dec_off = fill = 0;
-            expect_pts = -1e9;
+            expect_pts = heard_to = -1e9;
+            from_run = -1;
             eof_flushed = false;
             mpg123_close(mh);
             mpg123_open_feed(mh);
@@ -978,6 +1132,7 @@ static void audio_thread(void* arg) {
                 if (cts_next_audio(&s->cts, &s->acur, &a)) {
                     if (a.len <= sizeof mp3) {
                         memcpy(mp3, a.data, a.len);
+                        run = (s->step + 1) * 4096 + (int)(s->cts.epoch & 4095);
                         got = true;
                     }
                 } else {
@@ -1005,7 +1160,17 @@ static void audio_thread(void* arg) {
                 mpg123_open_feed(mh);
                 dec_pts = a.pts_ms;
                 dec_len = dec_off = 0;
+                heard_to = -1e9;
+            } else if (run != from_run && fabs(a.pts_ms - expect_pts) > 2) {
+                // Another conversion of the same sound (the quality changed): its frames sit a little
+                // differently and begin a little earlier. Decoded afresh, and heard from where we are.
+                mpg123_close(mh);
+                mpg123_open_feed(mh);
+                heard_to = dec_pts;
+                dec_pts = a.pts_ms;
+                dec_len = dec_off = 0;
             }
+            from_run = run;
             expect_pts = a.pts_ms + 1152 * 1000.0 / 32000.0;
             size_t total = 0, got_b = 0;
             int rc = mpg123_decode(mh, mp3, a.len, (unsigned char*)dec, sizeof dec, &got_b);
@@ -1017,8 +1182,9 @@ static void audio_thread(void* arg) {
             }
             dec_len = (int)(total / 4);
             dec_off = 0;
-            if (dec_len > 0 && dec_pts < start) {
-                int skip = (int)((start - dec_pts) * 32.0);
+            double from = start > heard_to ? start : heard_to;
+            if (dec_len > 0 && dec_pts < from) {
+                int skip = (int)((from - dec_pts) * 32.0);
                 if (skip > dec_len) skip = dec_len;
                 dec_off = skip;
                 dec_pts += skip / 32.0;
@@ -1068,6 +1234,7 @@ static struct {
     unsigned ticket;  // changes whenever the slot is given up: a late answer for an old ticket is stopped
     char id[16], quality[16], lang[16];
     int sb;
+    int step;  // the quality its first segment comes in
     char sid[24];
     char* json;
     size_t json_len;
@@ -1105,6 +1272,11 @@ static void prep_stop(NetCtx* net, const char* sid) {
     http_resp_free(&r);
 }
 
+static bool prep_wanted(const NetPiece* p, void* user) {
+    (void)p;
+    return *(unsigned*)user == PR.ticket;
+}
+
 static void prep_thread(void* arg) {
     (void)arg;
     NetCtx* net = net_ctx_new();
@@ -1132,7 +1304,11 @@ static void prep_thread(void* arg) {
         }
         // 1. The server's answer (it also starts converting).
         char path[192];
-        snprintf(path, sizeof path, "/play/%s?quality=%s&t=-1&lang=%s&sb=%d&prepare=1", id, quality, lang, sb);
+        Steps steps;
+        steps_for(&steps, quality);
+        int step = may_step() && step_index(quality) >= 0 ? steps.cur : -1;
+        snprintf(path, sizeof path, "/play/%s?quality=%s&t=-1&lang=%s&sb=%d&prepare=1&first=%s", id, quality, lang, sb,
+                 step >= 0 ? STEP_NAME[step] : "");
         HttpResp r;
         bool ok = net_post(net, path, "application/json", "", 0, &r, 30000);
         cJSON* root = ok ? cJSON_ParseWithLength(r.data, r.len) : NULL;
@@ -1141,6 +1317,7 @@ static void prep_thread(void* arg) {
         if (root) {
             copy_str(sid, sizeof sid, root, "session");
             seg_n = (int)(num(root, "resume") / 4.0);
+            if (cJSON_GetArraySize(cJSON_GetObjectItemCaseSensitive(root, "steps")) <= 1) step = -1;
         }
         cJSON_Delete(root);
         bool keep = false;
@@ -1152,6 +1329,7 @@ static void prep_thread(void* arg) {
                 r.data = NULL;
                 snprintf(PR.sid, sizeof PR.sid, "%s", sid);
                 PR.seg_n = seg_n;
+                PR.step = step;
                 PR.at = svcGetSystemTick();
                 PR.state = PREP_FETCHING;
                 keep = true;
@@ -1167,32 +1345,32 @@ static void prep_thread(void* arg) {
             continue;
         }
         // 2. Its first segment (the server may still be making it: a few tries).
-        snprintf(path, sizeof path, "/stream/%s/%d", sid, seg_n);
-        for (int attempt = 0; attempt < 4 && !P.quit; attempt++) {
-            u64 t0 = svcGetSystemTick();
-            ok = net_get(net, path, &r, 30000);
-            float ms = (float)((svcGetSystemTick() - t0) / CPU_TICKS_PER_MSEC);
-            bool done = false, stale = false;
-            LightLock_Lock(&PR.mx);
-            stale = ticket != PR.ticket || PR.state != PREP_FETCHING;
-            if (ok && r.len > 0 && !stale) {
-                PR.seg = r.data;
-                PR.seg_len = r.len;
-                PR.seg_ms = ms;
-                r.data = NULL;
-                PR.state = PREP_READY;
-                done = true;
-            }
-            LightLock_Unlock(&PR.mx);
-            long status = r.status;
-            http_resp_free(&r);
-            if (done) {
-                log_printf("play: %s (%s) ready ahead of Play", id, quality);
-                break;
-            }
-            if (stale || status != 503) break;
+        snprintf(path, sizeof path, "/stream/%s/%d?q=%s", sid, seg_n, step >= 0 ? STEP_NAME[step] : "");
+        NetPiece piece;
+        memset(&piece, 0, sizeof piece);
+        for (int attempt = 0; attempt < 6 && !P.quit; attempt++) {
+            bool got = net_get_piece(net, path, &piece, FIRST_BYTE_MS, prep_wanted, &ticket);
+            if (got || piece.given_up || (piece.status >= 400 && piece.status != 503)) break;
             svcSleepThread(400 * 1000 * 1000);
         }
+        bool whole = piece.data && piece.len > 0 && piece.len == piece.size;
+        if (whole) {
+            float was = known_kbps(), kbps = (float)piece.len * 8.0f / fmaxf(piece.ms, 10.0f);
+            learn_kbps(was > 0 ? was * 0.5f + kbps * 0.5f : kbps);
+        }
+        LightLock_Lock(&PR.mx);
+        if (ticket == PR.ticket && PR.state == PREP_FETCHING) {
+            if (whole) {
+                PR.seg = piece.data;
+                PR.seg_len = piece.len;
+                PR.seg_ms = piece.ms;
+                piece.data = NULL;
+            }
+            PR.state = PREP_READY;  // without the segment too: the answer alone saves time
+            log_printf("play: %s (%s) ready ahead of Play%s", id, step >= 0 ? STEP_NAME[step] : quality, whole ? "" : ", without its first segment");
+        }
+        LightLock_Unlock(&PR.mx);
+        net_piece_free(&piece);
     }
     net_ctx_free(net);
 }
@@ -1223,14 +1401,14 @@ bool player_prepare(const char* video_id, const char* quality) {
 // player's: PREP_TAKE_GOT). PREP_TAKE_WAIT: it's still being asked for. Anything else got ready is
 // given up (PREP_TAKE_NONE), so its session doesn't linger on the server.
 static int prep_take(const char* id, const char* quality, char** json, size_t* json_len, void** seg, size_t* seg_len,
-                     int* seg_n, float* seg_ms) {
+                     int* seg_n, int* step, float* seg_ms) {
     if (!PR.thread) return PREP_TAKE_NONE;
     const char* lang = config_audio_lang();
     int sb = g_config.sb_mode != SB_OFF ? 1 : 0;
     LightLock_Lock(&PR.mx);
     bool same = strcmp(PR.id, id) == 0 && strcmp(PR.quality, quality) == 0 && strcmp(PR.lang, lang) == 0 && PR.sb == sb;
-    bool match = same && PR.state >= PREP_FETCHING && PR.json;
-    if (same && (PR.state == PREP_WANTED || PR.state == PREP_ASKING)) {
+    bool match = same && PR.state == PREP_READY && PR.json;
+    if (same && PR.state != PREP_IDLE && PR.state != PREP_READY) {  // (asking twice would only slow it down)
         LightLock_Unlock(&PR.mx);
         return PREP_TAKE_WAIT;
     }
@@ -1240,6 +1418,7 @@ static int prep_take(const char* id, const char* quality, char** json, size_t* j
         *seg = PR.seg;
         *seg_len = PR.seg_len;
         *seg_n = PR.seg_n;
+        *step = PR.step;
         *seg_ms = PR.seg_ms;
         PR.json = NULL;
         PR.seg = NULL;
@@ -1311,6 +1490,11 @@ void player_exit(void) {
         if (R_SUCCEEDED(threadJoin(ts[i], 3ULL * 1000 * 1000 * 1000))) threadFree(ts[i]);
     }
     PR.thread = NULL;
+    if (s_ndm) {
+        NDMU_LeaveExclusiveState();
+        ndmuExit();
+        s_ndm = false;
+    }
     free(PR.json);
     free(PR.seg);
     free(P.prep_json);
@@ -1334,6 +1518,7 @@ static void reset_playback_locked(void) {
     frames_flush();
     P.eof = false;
     P.rebuffer = false;
+    P.wait_from = 0;
     P.clock = false;
     P.qhead = P.qcount = 0;
     if (P.audio_on) ndspChnSetPaused(AUDIO_CH, true);
@@ -1386,9 +1571,9 @@ static void open_any(const char* video_id, const char* title, const char* channe
     char* pj = NULL;
     void* ps = NULL;
     size_t pjl = 0, psl = 0;
-    int psn = 0;
+    int psn = 0, pst = -1;
     float pms = 0;
-    int took = local_dir ? PREP_TAKE_NONE : prep_take(video_id, quality ? quality : "std", &pj, &pjl, &ps, &psl, &psn, &pms);
+    int took = local_dir ? PREP_TAKE_NONE : prep_take(video_id, quality ? quality : "std", &pj, &pjl, &ps, &psl, &psn, &pst, &pms);
     if (local_dir) {  // a download: its info.json stands in for the server's answer
         pj = local_json;
         pjl = local_len;
@@ -1405,6 +1590,7 @@ static void open_any(const char* video_id, const char* title, const char* channe
     P.prep_seg = ps;
     P.prep_seg_len = psl;
     P.prep_seg_n = psn;
+    P.prep_step = pst;
     P.prep_seg_ms = pms;
     P.prep_wait = took == PREP_TAKE_WAIT;
     P.local = local_dir != NULL;
@@ -1427,6 +1613,8 @@ static void open_any(const char* video_id, const char* title, const char* channe
     snprintf(P.info.channel, sizeof P.info.channel, "%s", channel ? channel : "");
     snprintf(P.open_id, sizeof P.open_id, "%s", video_id);
     snprintf(P.quality, sizeof P.quality, "%s", quality ? quality : "std");
+    steps_for(&P.steps, P.quality);
+    P.has_steps = false;
     P.open_t = start_s;
     P.open_pending = true;
     P.switch_pending = false;
@@ -1456,6 +1644,7 @@ void player_switch_quality(const char* quality) {
     }
     reset_playback_locked();  // the shown frame and the picture stay
     snprintf(P.quality, sizeof P.quality, "%s", quality);
+    steps_for(&P.steps, P.quality);
     P.open_t = (float)(pos / 1000.0);
     P.open_pending = true;
     P.switch_pending = true;
@@ -1569,6 +1758,24 @@ void player_seek(float t) {
 
 // ---- public: per frame ----------------------------------------------------------------------
 
+// Loading (caller holds P.mx): is there enough ahead to play without running out again at once?
+static bool enough_ahead(void) {
+    u64 now = svcGetSystemTick();
+    if (!P.wait_from) P.wait_from = now;
+    double waited = (double)(now - P.wait_from) / SYSCLOCK_ARM11, loaded = P.loaded_until - P.resume_media;
+    if (P.local || P.eof || P.seg_count >= seg_cap()) return true;
+    if (loaded >= 4000 && waited > WAIT_MOST_S) return true;
+    if (P.info.audio_only) return !P.rebuffer || loaded >= 8000;  // sound is light: only after it ran out
+    return loaded >= steps_start_ms(&P.steps, P.rebuffer, (g_config.playback_plus ? AHEAD_PLUS_MS : AHEAD_MS) - 8000.0f);
+}
+
+static void ran_out(void) {
+    P.st.stalls++;
+    P.steps.stalls++;
+    P.rebuffer = true;
+    P.wait_from = 0;
+}
+
 // Audio only (caller holds P.mx): starts once enough sound is queued; the clock is moved to the
 // sound every few frames instead of the sound's rate to the screen; ends when the sound runs out.
 static void audio_only_update(void) {
@@ -1581,7 +1788,9 @@ static void audio_only_update(void) {
         bool enough = P.audio_on ? (aq >= START_AUDIO_ONLY_MS || (adone_all && valid)) : (P.seg_count > 0 || P.eof);
         if (P.audio_on && adone_all && !valid && P.st.shown > 0) {
             P.state = PL_ENDED;
-        } else if (enough) {
+        } else if (enough && enough_ahead()) {
+            P.rebuffer = false;
+            P.wait_from = 0;
             P.clock = true;
             P.t0 = svcGetSystemTick();
             P.media0 = P.resume_media;
@@ -1612,7 +1821,7 @@ static void audio_only_update(void) {
         ndspChnSetPaused(AUDIO_CH, true);
     } else if (!valid) {
         P.st.underruns++;
-        P.st.stalls++;
+        ran_out();
         P.resume_media = m;
         P.clock = false;
         P.state = PL_BUFFERING;
@@ -1668,14 +1877,11 @@ void player_update(void) {
         bool adone_all = P.eof;
         for (int k = 0; k < P.seg_count; k++) adone_all = adone_all && seg_at(k)->adone;
         bool enough_a = !P.audio_on || aq >= (g_config.playback_plus ? START_AUDIO_PLUS_MS : START_AUDIO_MS) || adone_all;
-        // After a stall (the server or Wi-Fi fell behind), going again with a couple of pictures
-        // only stalls again at the next segment: wait for a segment's worth more first.
-        bool enough_ahead = !P.rebuffer || P.eof || P.loaded_until - P.resume_media >= REBUFFER_MS ||
-                            ready == NFRAMES - 1;
         if (vdone_all && ready == 0 && P.shown >= 0) {
             P.state = PL_ENDED;
-        } else if (enough_v && enough_a && enough_ahead) {
+        } else if (enough_v && enough_a && enough_ahead()) {
             P.rebuffer = false;
+            P.wait_from = 0;
             P.clock = true;
             P.t0 = svcGetSystemTick();
             P.media0 = P.resume_media;
@@ -1729,11 +1935,10 @@ void player_update(void) {
         } else if ((!next_ready && !vdone_all && m > P.shown_pts + 2 * frame_ms + 80) ||
                    (P.audio_on && !valid && !adone_all)) {
             if (P.audio_on && !valid && !adone_all) P.st.underruns++;
-            P.st.stalls++;
+            ran_out();
             P.resume_media = P.shown >= 0 ? P.shown_pts + frame_ms : m;
             P.clock = false;
             P.state = PL_BUFFERING;
-            P.rebuffer = true;
             if (P.audio_on) ndspChnSetPaused(AUDIO_CH, true);
             log_printf("player: stall at %.1f s (frames %d, audio %.0f ms)", m / 1000.0, ready, aq);
         } else if (P.audio_on && valid && ++P.servo_tick >= 6) {
@@ -1806,6 +2011,12 @@ void player_draw(float x, float y, float w, float h, float alpha) {
 // ---- public: queries ------------------------------------------------------------------------
 
 PlayerState player_state(void) { return P.state; }
+
+bool player_hungry(void) {
+    if (P.local || P.eof) return false;
+    if (P.state == PL_OPENING || P.state == PL_BUFFERING) return true;
+    return P.state == PL_PLAYING && P.loaded_until - P.media_now < 8000;
+}
 const char* player_error(void) { return P.error; }
 
 float player_position(void) {
@@ -1873,9 +2084,11 @@ int player_stats_json(char* out, int cap) {
                     ",\"pl\":{\"state\":\"%s\",\"id\":\"%s\",\"q\":\"%s\",\"pos\":%.1f,\"hw\":%d,\"dec\":%d,"
                     "\"shown\":%d,\"drop\":%d,\"dec_ms\":%.1f,\"dec_max\":%.1f,\"mvd\":\"0x%X\",\"mvd_err\":%d,"
                     "\"buf_s\":%.1f,\"net_kbps\":%.0f,\"media_kbps\":%.0f,\"av_ms\":%.0f,\"rate\":%.0f,"
-                    "\"aq_ms\":%.0f,\"stalls\":%d,\"under\":%d,\"ready\":%d,\"seg\":%d,\"err\":\"%s\"}",
+                    "\"aq_ms\":%.0f,\"stalls\":%d,\"under\":%d,\"ready\":%d,\"seg\":%d,\"step\":\"%s\",\"steps\":%d,"
+                    "\"resumed\":%d,\"held_mb\":%.1f,\"err\":\"%s\"}",
                     names[P.state], P.info.id, P.info.quality, player_position(), st.hw_video, st.decoded, st.shown,
                     st.dropped, st.decode_ms, st.decode_ms_max, st.mvd_status, st.mvd_errors, st.buffer_s,
                     st.net_kbps, st.media_kbps, st.av_ms, st.audio_rate, st.audio_queued_ms, st.stalls,
-                    st.underruns, st.frames_ready, st.segment, P.state == PL_ERROR ? "error" : "");
+                    st.underruns, st.frames_ready, st.segment, P.info.step, st.steps, st.resumed, P.seg_bytes / 1048576.0,
+                    P.state == PL_ERROR ? "error" : "");
 }

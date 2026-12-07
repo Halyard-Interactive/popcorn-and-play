@@ -24,6 +24,7 @@ PURE = [
     "ui/textfit.c",
     "core/feed.c",
     "core/cts.c",
+    "player/steps.c",
     "player/sync.c",
     "core/cJSON.c",
 ]

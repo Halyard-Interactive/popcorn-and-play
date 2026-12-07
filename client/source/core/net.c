@@ -10,11 +10,19 @@
 #include "log.h"
 
 #define SOC_BUFFER_SIZE 0x100000
+#define PIECE_QUIET_MS 4000.0f  // nothing for this long in the middle of a piece of video
 #define MAX_BODY (4u * 1024u * 1024u)
 
 struct NetCtx {
     CURL* curl;
     const volatile bool* stop;
+    // A piece of video on its way in (net_get_piece).
+    NetPiece* piece;
+    NetKeep keep;
+    void* user;
+    size_t seen;       // what it had when last looked at
+    u64 seen_at;       // ...and since when it has had that
+    float quiet_ms;    // the longest wait for the first byte
 };
 
 static u32* s_soc_buf;
@@ -24,6 +32,7 @@ static char s_remote[136]; // internet: https://name (a tunnel), or empty
 static bool s_use_remote;
 static char s_auth[96];
 static char s_ident[64];
+static bool s_random;             // the console's random numbers work: without them, no encryption
 static volatile bool s_hold;      // the HOME menu is up: no transfers (see net_hold)
 static volatile int s_active;     // transfers under way
 static char s_last_path[40];      // the latest one's path, for the HOME menu log
@@ -38,8 +47,26 @@ void net_activity(char* out, size_t cap) {
 // Asked about once a second during a transfer (more often while data flows): non-zero stops it.
 static int on_progress(void* user, curl_off_t dltotal, curl_off_t dlnow, curl_off_t ultotal, curl_off_t ulnow) {
     (void)dltotal, (void)dlnow, (void)ultotal, (void)ulnow;
-    const NetCtx* ctx = user;
-    return s_hold || (ctx->stop && *ctx->stop) ? 1 : 0;
+    NetCtx* ctx = user;
+    NetPiece* p = ctx->piece;
+    if (s_hold || (ctx->stop && *ctx->stop)) {
+        if (p) p->held = true;
+        return 1;
+    }
+    if (!p) return 0;
+    u64 now = svcGetSystemTick();
+    if (p->len != ctx->seen) {
+        ctx->seen = p->len;
+        ctx->seen_at = now;
+    } else if ((float)((now - ctx->seen_at) / CPU_TICKS_PER_MSEC) > (p->len > p->from ? PIECE_QUIET_MS : ctx->quiet_ms)) {
+        p->quiet = true;  // the connection is there in name only: carry on over a new one
+        return 1;
+    }
+    if (ctx->keep && !ctx->keep(p, ctx->user)) {
+        p->given_up = true;
+        return 1;
+    }
+    return 0;
 }
 
 // Before a transfer: wait while the HOME menu is up, then set the stop check.
@@ -73,11 +100,25 @@ bool net_global_init(void) {
         s_soc_buf = NULL;
         return false;
     }
+    // The console's own random numbers, which the encryption's keys are made from. mbedtls asks this
+    // service for them but neither opens it nor notices when it isn't there: the keys could be guessed.
+    rc = sslcInit(0);
+    s_random = R_SUCCEEDED(rc);
+    if (s_random) {
+        static u8 a[32], b[32];
+        rc = sslcGenerateRandomData(a, sizeof a);
+        if (R_SUCCEEDED(rc)) rc = sslcGenerateRandomData(b, sizeof b);
+        s_random = R_SUCCEEDED(rc) && memcmp(a, b, sizeof a) != 0;
+        if (!s_random) sslcExit();
+    }
+    log_printf(s_random ? "net: random numbers from the console" : "net: no random numbers (0x%08lX), so no secure connections", (unsigned long)rc);
     return curl_global_init(CURL_GLOBAL_DEFAULT) == CURLE_OK;
 }
 
 void net_global_exit(void) {
     curl_global_cleanup();
+    if (s_random) sslcExit();
+    s_random = false;
     if (s_soc_buf) {
         socExit();
         free(s_soc_buf);
@@ -137,6 +178,9 @@ static bool make_url(char* url, size_t cap, char* auth, size_t auth_cap, const c
     return strncmp(url, "http://", 7) == 0 && url[7] != ':';
 }
 
+// No secure connection without random numbers (see net_global_init).
+static bool unsafe(const char* url) { return !s_random && strncmp(url, "https://", 8) == 0; }
+
 static void tls_options(CURL* c, const char* url) {
     if (strncmp(url, "https://", 8) != 0) return;
     // Away from home: the connection crosses the internet and the 3DS works out the encryption, which
@@ -175,6 +219,10 @@ static bool perform(NetCtx* ctx, const char* path, bool post, const char* conten
     char auth[96];
     if (!ctx || !make_url(url, sizeof url, auth, sizeof auth, path, which)) {
         out->curl_code = CURLE_URL_MALFORMAT;
+        return false;
+    }
+    if (unsafe(url)) {
+        out->curl_code = CURLE_SSL_CONNECT_ERROR;
         return false;
     }
 
@@ -224,6 +272,7 @@ static bool public_options(CURL* c, const char* url, long timeout_ms) {
 #ifndef TEST_UPDATES  // (an update test serves them from the PC, without encryption)
     if (strncmp(url, "https://", 8) != 0) return false;
 #endif
+    if (unsafe(url)) return false;
     curl_easy_reset(c);
     curl_easy_setopt(c, CURLOPT_URL, url);
     curl_easy_setopt(c, CURLOPT_NOSIGNAL, 1L);
@@ -298,7 +347,7 @@ bool net_get_stream_from(NetCtx* ctx, const char* path, unsigned long long from,
                          long timeout_ms) {
     memset(out, 0, sizeof *out);
     char url[320], auth[96];
-    if (!ctx || !make_url(url, sizeof url, auth, sizeof auth, path, -1)) {
+    if (!ctx || !make_url(url, sizeof url, auth, sizeof auth, path, -1) || unsafe(url)) {
         out->curl_code = CURLE_URL_MALFORMAT;
         return false;
     }
@@ -326,6 +375,85 @@ bool net_get_stream_from(NetCtx* ctx, const char* path, unsigned long long from,
     out->ms = (float)(total * 1000.0);
     curl_slist_free_all(headers);
     return rc == CURLE_OK && out->status >= 200 && out->status < 300;
+}
+
+// ---- pieces of video ------------------------------------------------------------------------------
+
+static size_t on_piece(char* ptr, size_t size, size_t nmemb, void* user) {
+    NetCtx* ctx = user;
+    NetPiece* p = ctx->piece;
+    size_t n = size * nmemb;
+    if (p->status == 0) {  // the first bytes of this answer
+        curl_easy_getinfo(ctx->curl, CURLINFO_RESPONSE_CODE, &p->status);
+        curl_off_t length = -1;
+        curl_easy_getinfo(ctx->curl, CURLINFO_CONTENT_LENGTH_DOWNLOAD_T, &length);
+        if (p->status == 200) {  // all of it (from the start again, if the PC has made it anew since)
+            free(p->data);
+            p->data = NULL;
+            p->len = p->from = 0;
+            p->size = length > 0 ? (size_t)length : 0;
+            if (p->size == 0 || p->size > MAX_BODY || !(p->data = malloc(p->size))) return 0;
+            ctx->seen = 0;
+        }
+        if (!p->first) p->first = svcGetSystemTick();
+    }
+    if (p->status != 200 && p->status != 206) return n;  // an error's words: the status says enough
+    if (!p->data || p->len + n > p->size) return 0;
+    memcpy(p->data + p->len, ptr, n);
+    p->len += n;
+    return n;
+}
+
+bool net_get_piece(NetCtx* ctx, const char* path, NetPiece* p, float quiet_ms, NetKeep keep, void* user) {
+    p->status = 0;
+    p->quiet = p->given_up = p->held = false;
+    p->from = p->len;
+    char url[320], auth[96], more[200];
+    if (p->len > 0) snprintf(more, sizeof more, "%s&from=%u&of=%u", path, (unsigned)p->len, (unsigned)p->size);
+    if (!ctx || !make_url(url, sizeof url, auth, sizeof auth, p->len > 0 ? more : path, -1)) {
+        p->curl_code = CURLE_URL_MALFORMAT;
+        return false;
+    }
+    if (unsafe(url)) {
+        p->curl_code = CURLE_SSL_CONNECT_ERROR;
+        return false;
+    }
+    CURL* c = ctx->curl;
+    curl_easy_reset(c);
+    curl_easy_setopt(c, CURLOPT_URL, url);
+    curl_easy_setopt(c, CURLOPT_NOSIGNAL, 1L);
+    curl_easy_setopt(c, CURLOPT_USERAGENT, "PopcornPlay/" APP_VERSION " (New 3DS)");
+    curl_easy_setopt(c, CURLOPT_WRITEFUNCTION, on_piece);
+    curl_easy_setopt(c, CURLOPT_WRITEDATA, ctx);
+    curl_easy_setopt(c, CURLOPT_TCP_NODELAY, 1L);
+    curl_easy_setopt(c, CURLOPT_BUFFERSIZE, 64L * 1024L);
+    tls_options(c, url);
+    curl_easy_setopt(c, CURLOPT_CONNECTTIMEOUT_MS, strncmp(url, "https://", 8) == 0 ? 7000L : 2500L);  // then again: the Wi-Fi may be back
+    struct curl_slist* headers = NULL;
+    if (auth[0]) headers = curl_slist_append(headers, auth);
+    if (s_ident[0]) headers = curl_slist_append(headers, s_ident);
+    if (headers) curl_easy_setopt(c, CURLOPT_HTTPHEADER, headers);
+    transfer_begin(ctx, url);
+    ctx->piece = p;
+    ctx->keep = keep;
+    ctx->user = user;
+    ctx->seen = p->len;
+    ctx->seen_at = svcGetSystemTick();
+    ctx->quiet_ms = quiet_ms;
+    CURLcode rc = transfer_run(c);
+    ctx->piece = NULL;
+    ctx->keep = NULL;
+    p->curl_code = (int)rc;
+    if (!p->status) curl_easy_getinfo(c, CURLINFO_RESPONSE_CODE, &p->status);
+    curl_slist_free_all(headers);
+    bool done = rc == CURLE_OK && (p->status == 200 || p->status == 206) && p->size > 0 && p->len == p->size;
+    if (done) p->ms = (float)((svcGetSystemTick() - p->first) / CPU_TICKS_PER_MSEC);
+    return done;
+}
+
+void net_piece_free(NetPiece* p) {
+    free(p->data);
+    memset(p, 0, sizeof *p);
 }
 
 bool net_get_stream(NetCtx* ctx, const char* path, NetSink sink, void* user, HttpResp* out, long timeout_ms) {

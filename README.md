@@ -31,6 +31,7 @@ Updates come from this page. Both the 3DS and the PC look at the latest release 
 - Jumps between chapters, plays the next suggestion when a video ends, and picks a soundtrack in your language when there is one.
 - Keeps a video playing in the corner while you look for the next one.
 - Works away from home. Turn it on in the dashboard and leave the PC running. The 3DS switches over by itself on any Wi-Fi.
+- Loads up to a minute ahead, so short Wi-Fi dropouts pass unnoticed. On a slow connection the quality goes down for a while and comes back, without stopping the video.
 - Lights the lower screen with the colors of the video, dims it when you aren't touching anything, or turns it off to save the battery.
 
 <br clear="right">
@@ -46,7 +47,7 @@ Updates come from this page. Both the 3DS and the PC look at the latest release 
 | Ultra | 60 | 720p | 1.1 GB |
 | Ultra+ | 60 | 1080p | 1.2 GB |
 
-The picture is always 400 pixels wide, because the screen is. The higher settings start from a better copy and use more data for it, which shows most in fast and dark scenes. Auto picks one for your Wi-Fi.
+The picture is always 400 pixels wide, because the screen is. The higher settings start from a better copy and use more data for it, which shows most in fast and dark scenes. Auto goes up to High, as far as your Wi-Fi allows.
 
 ## Buttons
 
@@ -92,6 +93,6 @@ For the 3DS app you need [devkitPro](https://devkitpro.org/wiki/Getting_Started)
 
 ## Credits
 
-[yt-dlp](https://github.com/yt-dlp/yt-dlp) and [ffmpeg](https://ffmpeg.org) do the hard part on the PC. Skipped parts come from [SponsorBlock](https://sponsor.ajay.app). The menu sounds are recordings from [Kenney](https://kenney.nl) (CC0), and the lettering is [Fredoka](https://github.com/hafontia/Fredoka-One) (SIL Open Font License). The living room was modeled in [Blender](https://www.blender.org) for this app.
+[yt-dlp](https://github.com/yt-dlp/yt-dlp) and [ffmpeg](https://ffmpeg.org) do the hard part on the PC. Skipped parts come from [SponsorBlock](https://sponsor.ajay.app). The sounds are public-domain recordings of real things, [listed here](tools/sfx/recordings/SOURCES.md), and the lettering is [Fredoka](https://github.com/hafontia/Fredoka-One) (SIL Open Font License). The living room was modeled in [Blender](https://www.blender.org) for this app.
 
 Popcorn & Play is a fan project. It has nothing to do with YouTube, Google or Nintendo. Fetching videos this way is against YouTube's terms of service, so keep it to yourself and don't offer your PC to strangers.

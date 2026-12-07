@@ -33,6 +33,7 @@ typedef struct {
     int dim_secs;      // the player's bottom screen dims after this long without a press; 0 = never
     bool playback_plus;  // Playback+: more in memory, loads further ahead, starts sooner, instant skips back
     bool ambient;      // Ambient mode: the video's colours glow around it and onto the bottom screen
+    bool start_lists;  // after the opening: straight to the lists and their tabs, not the title's buttons
     bool autopilot;    // dev only: scripted input for emulator checks (never saved)
     bool monkey;       // dev only: random presses and taps for minutes, to shake out freezes (never saved)
     bool gallery;      // dev only: just the theme backgrounds, a new one every 2.5 s (never saved)

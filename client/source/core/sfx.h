@@ -17,11 +17,10 @@ typedef enum {
     SFX_TOAST,    // a message appears
     SFX_TICK,     // slider detent
     SFX_INTRO,    // the name lands on the title screen
-    SFX_POP1,     // popcorn falling into its bucket
-    SFX_POP2,
-    SFX_POP3,
+    SFX_POUR,     // popcorn falling into its bucket
     SFX_LAMP,     // the lamp's switch
     SFX_TV,       // the television's
+    SFX_CURTAIN,  // the curtain, closing and opening
     SFX_COUNT
 } Sfx;
 

@@ -1322,6 +1322,10 @@ static void opened(void) {  // the curtain is open
 
 void home_open(int tab) {
     home_prepare();
+    if (tab == HOME_LAST) {
+        app_curtain(&SCREEN_HOME, NULL);
+        return;
+    }
     if (s_tab != tab) {  // straight there: nobody sees the change
         release_thumbs(&s_lists[s_tab]);
         s_tab = s_tab_prev = tab;

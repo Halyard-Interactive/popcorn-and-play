@@ -55,6 +55,29 @@ bool net_get_stream_from(NetCtx* ctx, const char* path, unsigned long long from,
 bool net_get_public(NetCtx* ctx, const char* url, HttpResp* out, long timeout_ms);
 bool net_get_stream_public(NetCtx* ctx, const char* url, unsigned long long from, NetSink sink, void* user, HttpResp* out, long timeout_ms);
 void http_resp_free(HttpResp* r);
+
+// A piece of video. Wi-Fi that's far from home drops out now and then, and a connection that went through
+// that often stays quiet long after the Wi-Fi is back. So one that goes quiet is dropped, and the next call
+// with the same NetPiece goes on from the byte it had, over a new connection.
+typedef struct {
+    char* data;        // NULL at first; taken over by whoever sets it to NULL
+    size_t len, size;  // so far, and all of it (0: not known yet)
+    size_t from;       // what it had when this call began
+    long status;
+    int curl_code;
+    unsigned long long first;  // the tick of its very first byte
+    float ms;          // all here: from the first byte to the last
+    bool quiet;        // this call ended because nothing came any more
+    bool given_up;     // ...or because `keep` said no
+    bool held;         // ...or for the HOME menu
+} NetPiece;
+// Asked now and then while it comes in: false gives it up.
+typedef bool (*NetKeep)(const NetPiece* p, void* user);
+// True: all of it is here. path has a query already. quiet_ms: the longest wait for the first byte (the PC
+// may still be making it).
+bool net_get_piece(NetCtx* ctx, const char* path, NetPiece* p, float quiet_ms, NetKeep keep, void* user);
+void net_piece_free(NetPiece* p);
+
 // Short human-readable reason for a failed request ("Server not reachable", ...).
 const char* net_error_text(const HttpResp* r);
 // The transfer was stopped for the HOME menu (net_hold): not a failure, try again later.

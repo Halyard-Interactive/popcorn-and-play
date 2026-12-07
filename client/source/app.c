@@ -84,6 +84,7 @@ void app_curtain(const Screen* s, void (*then)(void)) {
     s_curtain.to = s;
     s_curtain.then = then;
     s_curtain.t = 0;
+    sfx_play(SFX_CURTAIN);
 }
 
 static void curtain_step(float dt) {
@@ -248,6 +249,7 @@ static void health_run(void* arg, NetCtx* net) {
             copy_field(j->info.deno, sizeof j->info.deno, root, "deno");
             j->info.paired = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(root, "paired"));
             j->paired = j->info.paired;
+            j->info.steps = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(root, "steps"));
             const cJSON* rem = cJSON_GetObjectItemCaseSensitive(root, "remote");
             if (cJSON_IsString(rem) && rem->valuestring) snprintf(j->remote, sizeof j->remote, "%s", rem->valuestring);
             const cJSON* bc = cJSON_GetObjectItemCaseSensitive(root, "beacon");
@@ -398,7 +400,7 @@ void app_post_selfreport_when_online(const char* json) {
 }
 
 typedef struct {
-    char stats[1400];
+    char stats[1700];
 } StatsJob;
 
 static void stats_run(void* arg, NetCtx* net) {
@@ -421,7 +423,7 @@ static void stats_tick(void) {
     if (!config_has_server() || !g_server.online) return;
     StatsJob* j = malloc(sizeof *j);
     if (!j) return;
-    char extra[700];
+    char extra[1000];
     ThumbStats ts = thumb_stats_take();
     int n = snprintf(extra, sizeof extra,
              "\"t\":%.1f,\"net_core\":%d,\"build\":%u,\"thumb_batches\":%d,\"thumb_items\":%d,"
@@ -538,7 +540,11 @@ void app_early_hooks(void) {
     dspHook(&s_dsp_after, dsp_after);
 }
 
+// A video that's full size and short of data: the pictures of lists wait for it.
+static bool video_first(void) { return player_hungry() && !player_mini_active(); }
+
 void app_init(void) {
+    workers_wait_while(video_first);
     aptHook(&s_apt_cookie, apt_hook, NULL);
     dspHook(&s_dsp_before, dsp_before);  // after the sound library started (sfx_init): runs before its hook
     s_toast.buf = C2D_TextBufNew(128);

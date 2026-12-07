@@ -108,9 +108,7 @@ static Spring s_play_pop, s_act_pop[ACT_N], s_sub_pop, s_tab_lens, s_tab_fade;
 static int s_tab;
 static int s_press = -1;  // touched control, for the pressed look
 static VideoItem s_item;
-static int s_stalls_seen;
-static float s_stall_window;
-static float s_auto_kbps;   // last measured download speed (auto quality)
+static float s_auto_kbps;   // last measured download speed (Auto, with a PC program before 1.0.3)
 static unsigned s_skipped;  // SponsorBlock parts already skipped (bit per part)
 static int s_ask_seg = -1;  // the part the player is offering to skip (ask mode)
 static Scroller s_det_scroll, s_next_scroll;
@@ -163,12 +161,12 @@ static char s_switch_text[48];
 
 // Playing on after B (picture-in-picture and the Now playing bar).
 static bool s_minimized;
-static const Screen* s_from = &SCREEN_HOME;  // where it was opened: B goes back there
 static Label s_mini_title, s_mini_sub;
 static C2D_TextBuf s_mini_buf;
 
 static const char* pick_quality(void) {
     if (g_config.quality != QUALITY_AUTO) return QUALITY[g_config.quality].key;
+    if (g_server.steps) return "high";  // at most: it goes by the connection, part by part (player/steps.h)
     if (s_auto_kbps <= 0) return "std";
     if (s_auto_kbps > 3500) return "high";
     if (s_auto_kbps > 1300) return "std";
@@ -177,31 +175,7 @@ static const char* pick_quality(void) {
 
 const char* player_pick_quality(void) { return pick_quality(); }
 
-// Playback+: a pause to load, on a connection slower than the video needs, steps the quality down
-// one notch for this video (the next one starts at the setting again). Not more than every 20 s.
-static float s_step_down_at = -100;
 static char s_next_ready_for[16];  // the video whose Up next was got ready ahead
-
-static void step_down_after_stall(const PlayerStats* ps) {
-    static const char* LADDER[] = {"ultraplus", "ultra", "high", "std", "low"};
-    if (player_switching() || g_time - s_step_down_at < 20.0f) return;
-    if (ps->net_kbps <= 0 || ps->net_kbps > ps->media_kbps * 1.15f) return;  // the connection keeps up: not it
-    const char* cur = player_info()->quality;
-    for (int i = 0; i < 4; i++) {
-        if (strcmp(cur, LADDER[i]) != 0) continue;
-        const char* key = LADDER[i + 1];
-        const char* name = key;
-        for (int q = 1; q < QUALITY_COUNT; q++)
-            if (strcmp(QUALITY[q].key, key) == 0) name = QUALITY[q].name;
-        char msg[96];
-        snprintf(msg, sizeof msg, "Switched to %s so the video stops pausing", name);
-        app_toast(msg, ui_ic_settings_idx, TH_INK_WARN);
-        snprintf(s_switch_text, sizeof s_switch_text, "Switching to %s", name);
-        player_switch_quality(key);
-        s_step_down_at = g_time;
-        return;
-    }
-}
 
 // Sound only, or about to be (the picture shows while it opens).
 static void amb_restart(void);
@@ -729,7 +703,7 @@ static void build_stats(void) {
     player_stats(&st);
     const PlayerInfo* in = player_info();
     char line[11][96];
-    snprintf(line[0], 96, "Video ID / quality  %s / %s", in->id, in->quality[0] ? in->quality : "-");
+    snprintf(line[0], 96, "Video ID / quality  %s / %s, now %s", in->id, in->quality[0] ? in->quality : "-", in->step[0] ? in->step : "-");
     if (in->audio_only) snprintf(line[1], 96, "Picture  none (audio only)");
     else snprintf(line[1], 96, "Picture  %dx%d @ %d fps  shown %d  dropped %d", in->vis_w, in->vis_h, in->fps, st.shown,
                   st.dropped);
@@ -746,12 +720,11 @@ static void build_stats(void) {
     else snprintf(line[7], 96, "Audio  off (no DSP firmware)");
     snprintf(line[8], 96, "Soundtrack  %s  (asked for %s)", in->audio_lang[0] ? in->audio_lang : "original",
              config_audio_lang()[0] ? config_audio_lang() : "original");
-    snprintf(line[9], 96, "Stalls %d  underruns %d  chapters %d  SponsorBlock parts %d", st.stalls, st.underruns,
+    snprintf(line[9], 96, "Stalls %d  quality changes %d  reconnects %d  chapters %d  SponsorBlock %d", st.stalls, st.steps, st.resumed,
              in->nchapters, in->nskips);
     snprintf(line[10], 96, "Server %s  battery saver %s", g_server.version, g_config.battery_saver ? "on" : "off");
     C2D_TextBufClear(s_stats_buf);
     for (int i = 0; i < 11; i++) label_make(&s_stats[i], s_stats_buf, F_SMALL, line[i], 372, 1);
-    if (st.net_kbps > 0) s_auto_kbps = st.net_kbps;
 }
 
 // ---- backlight (battery saver) -------------------------------------------------------------------
@@ -846,7 +819,7 @@ static void go_back(void) {
     s_minimized = st == PL_PLAYING || st == PL_BUFFERING || st == PL_PAUSED || st == PL_OPENING;
     if (!s_minimized) player_close();
     s_autoplay_at = -1;
-    app_set_screen(s_from);
+    app_set_screen(&SCREEN_HOME);  // the lists and their tabs, wherever the video was opened
 }
 
 static void set_tab(int t) {
@@ -1201,22 +1174,10 @@ static void update(const Input* in, float dt) {
     sponsor_tick(st);
     autoplay_tick(st);
 
-    // Auto quality: two stalls within a minute steps down for the rest of the video.
-    PlayerStats ps;
-    player_stats(&ps);
-    if (ps.stalls > s_stalls_seen) {
-        if (g_config.quality == QUALITY_AUTO) {
-            if (g_time - s_stall_window > 60) s_stall_window = g_time;
-            else if (strcmp(player_info()->quality, "low") != 0) {
-                s_auto_kbps = 1000;  // remembered for the next video too
-                app_toast("Switched to Data saver for smoother playback", ui_ic_settings_idx, TH_INK_WARN);
-                snprintf(s_switch_text, sizeof s_switch_text, "Switching to Data saver");
-                player_switch_quality("low");
-            }
-        } else if (g_config.playback_plus && !player_info()->audio_only) {
-            step_down_after_stall(&ps);
-        }
-        s_stalls_seen = ps.stalls;
+    if (player_info()->ready) {
+        PlayerStats ps;
+        player_stats(&ps);
+        if (ps.net_kbps > 0) s_auto_kbps = ps.net_kbps;
     }
 
     // Playback+ with Autoplay: near the end (everything loaded), the next video gets ready, so it
@@ -1709,7 +1670,6 @@ bool player_mini_active(void) {
 void player_mini_open(void) {
     if (!player_mini_active()) return;
     s_minimized = false;
-    s_from = app_current_screen() == &SCREEN_TITLE ? &SCREEN_TITLE : &SCREEN_HOME;
     sfx_play(SFX_OPEN);
     app_set_screen(&SCREEN_PLAYER);
 }
@@ -1830,7 +1790,6 @@ void player_screen_open(const VideoItem* v) {
 }
 
 static void screen_reset_for(const VideoItem* v) {
-    if (app_current_screen() != &SCREEN_PLAYER) s_from = app_current_screen() == &SCREEN_TITLE ? &SCREEN_TITLE : &SCREEN_HOME;
     s_minimized = false;
     s_dsheet = false;
     s_qsheet = false;
@@ -1839,9 +1798,6 @@ static void screen_reset_for(const VideoItem* v) {
     s_labels_for_info = false;
     s_det_built = false;
     s_last_secs = -1;
-    s_stalls_seen = 0;
-    s_stall_window = -100;
-    s_step_down_at = -100;
     s_skipped = 0;
     s_ask_seg = -1;
     s_dim = 0;

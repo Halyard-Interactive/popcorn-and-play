@@ -12,7 +12,7 @@ extern const Screen SCREEN_ACCOUNT;   // YouTube sign-in with a code
 // Load the feed early (called by the title screen) so the lists open filled.
 void home_prepare(void);
 // Open the lists at one of them (with the curtain).
-enum { HOME_SUBS, HOME_SEARCH, HOME_LATER, HOME_HISTORY, HOME_DOWNLOADS };
+enum { HOME_LAST = -1, HOME_SUBS, HOME_SEARCH, HOME_LATER, HOME_HISTORY, HOME_DOWNLOADS };  // last: the tab it was left on
 void home_open(int tab);
 // The newest video from your channels, or NULL.
 const VideoItem* home_newest(void);

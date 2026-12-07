@@ -7,7 +7,9 @@
 //
 // The title: Watch, Keep watching, Search, Watch later, Downloads, Settings, and a line along the bottom
 // that is about updates (or what's playing). When an update is ready, a panel offers it too.
-//   A press   Y search   SELECT settings   START what's playing, or restart into an update
+//   A press   L R the lists and their tabs   Y search   SELECT settings   START what's playing, or restart
+//   into an update
+// With Settings > Start with videos, the opening goes on to the lists by itself.
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -36,7 +38,7 @@ static Menu s_menu, s_upd;
 static bool s_later;  // "Later" on the update panel: not again until the line is pressed
 static C2D_TextBuf s_buf, s_line_buf, s_upd_buf;
 static Label s_name[B_COUNT], s_sub[B_COUNT], s_chip_pc, s_chip_dl, s_line, s_version;
-static Label s_up_title, s_up_notes, s_up_keep, s_up_later, s_up_go;
+static Label s_up_title, s_up_notes, s_up_keep, s_up_later, s_up_go, s_key_l, s_key_r;
 static int s_upd_for = -1;
 
 // What can be gone on with: the latest video in your history that isn't finished, or a download's.
@@ -60,6 +62,7 @@ static const float FILL_AT[4] = {1.26f, 1.56f, 1.86f, 2.16f};  // the bucket is 
 static float s_t = -1.0f;
 static bool s_opened;  // it has played: coming back shows the title finished
 static float s_idle;   // since the title was entered
+static bool s_to_lists;  // the opening goes on to the lists: the buttons don't come up
 
 static bool opening(void) { return s_t < END_AT; }
 
@@ -88,7 +91,7 @@ static void sounds(float before) {
 #define CUE(at, sfx) \
     if (before < (at) && s_t >= (at)) sfx_play(sfx)
     CUE(LAMP_AT, SFX_LAMP);
-    for (int i = 0; i < CORNS; i += 2) CUE(corn_at(i), (Sfx)(SFX_POP1 + i / 2 % 3));
+    CUE(corn_at(0) - 0.06f, SFX_POUR);
     CUE(TV_AT, SFX_TV);
     CUE(LOGO_AT + 0.28f, SFX_INTRO);
 #undef CUE
@@ -187,6 +190,8 @@ static void build_labels(void) {
     label_make(&s_name[B_DOWNLOADS], s_buf, F_HEAD, "Downloads", 90, 1);
     label_make(&s_name[B_SETTINGS], s_buf, F_HEAD, "Settings", 90, 1);
     label_make(&s_version, s_buf, F_SMALL, APP_VERSION, 60, 1);
+    label_make(&s_key_l, s_buf, F_SMALL, "L", 20, 1);
+    label_make(&s_key_r, s_buf, F_SMALL, "R", 20, 1);
     const char* pc = !config_has_server()      ? "No PC yet"
                      : !g_server.checked       ? "Looking for your PC"
                      : !g_server.online        ? "PC not found"
@@ -284,6 +289,7 @@ static void enter(void) {
     }
     s_idle = 0;
     s_t = s_opened ? END_AT : 0.0f;
+    s_to_lists = !s_opened && g_config.start_lists && ready_to_watch();
     build_labels();
     if (ready_to_watch()) home_prepare();
     s_keep_at = s_opened ? -100 : g_time;  // after the player, where you stopped may have changed
@@ -334,12 +340,14 @@ static void update(const Input* in, float dt) {
         if (!pics_done() && s_t > LOADED) s_t = LOADED;
         sounds(before);
         bool skip = in->touch_began || (in->down & (KEY_A | KEY_B | KEY_X | KEY_Y | KEY_START | KEY_SELECT));
-        if (pics_done() && (skip || s_t >= END_AT)) {
+        if (pics_done() && (skip || s_t >= (s_to_lists ? LOGO_AT + 0.8f : END_AT))) {
             s_t = END_AT;
             s_opened = true;
+            if (s_to_lists) home_open(HOME_LAST);
         }
         return;
     }
+    if (s_to_lists) return;  // the curtain is closing
     if (words_changed()) {
         build_labels();
         s_keep_at = g_time - 100;
@@ -363,6 +371,10 @@ static void update(const Input* in, float dt) {
     build_line();
     if (in->down & KEY_SELECT) press(B_SETTINGS);
     else if ((in->down & KEY_Y) && s_menu.r[B_SEARCH].ok) press(B_SEARCH);
+    else if ((in->down & (KEY_L | KEY_R)) && ready_to_watch()) {
+        sfx_play(SFX_TAB);
+        home_open(HOME_LAST);
+    }
     else if (in->down & KEY_START) {
         if (player_mini_active()) player_mini_open();
         else update_restart();
@@ -496,7 +508,7 @@ static void draw_panel(void) {
 
 static void draw_bottom(void) {
     backdrop_fill(false);
-    if (s_t < MENU_AT) {  // the opening: only the table, as dark as the room
+    if (s_t < MENU_AT || s_to_lists) {  // the opening: only the table, as dark as the room
         float lamp = ramp(LAMP_AT, LAMP_AT + 0.2f), in = fminf(1.0f, s_t / 0.28f);
         draw_rect(0, 0, BOT_W, BOT_H, (u32)(255.0f * (1.0f - in * (0.14f + 0.52f * lamp))) << 24);
         return;
@@ -510,6 +522,12 @@ static void draw_bottom(void) {
     if (s_chip_dl.valid) chip(x, cy, &s_chip_dl, ui_ic_download_idx, 0);
     static const Face FACES[B_LINE] = {FACE_RED, FACE_GREEN, FACE_GREEN, FACE_CREAM, FACE_CREAM, FACE_CREAM};
     for (int i = 0; i < B_LINE; i++) menu_button(&s_menu, i, FACES[i], &s_name[i], s_sub[i].valid ? &s_sub[i] : NULL, (1 - in) * (60 + 34 * (float)i));
+    if (ready_to_watch()) {  // L and R go there too
+        const NavRect* r = &s_menu.r[B_WATCH];
+        float cy = r->y + (r->h - 3) * 0.5f + (1 - in) * 60 + (menu_down(&s_menu, B_WATCH) ? 2 : 0);
+        key_draw(r->x + 12, cy, &s_key_l, s_menu.lit[B_WATCH].x > 0.5f);
+        key_draw(r->x + r->w - 29, cy, &s_key_r, s_menu.lit[B_WATCH].x > 0.5f);
+    }
     draw_line((1 - in) * 264);
     if (panel_shown()) draw_panel();
 }

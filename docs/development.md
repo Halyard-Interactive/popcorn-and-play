@@ -39,11 +39,13 @@ cd server; python -m pytest
 
 yt-dlp finds the streams and the server downloads them. ffmpeg converts them in four-second pieces as they arrive. `repack.py` turns each piece into a small framed file, so the 3DS has almost nothing to parse. The 3DS decodes H.264 with its MVD hardware into a GPU texture, and MP3 with mpg123. Frames are locked to the screen's refresh, and the sound is stretched by a fraction of a percent to stay with them.
 
+The 3DS asks for each piece in a quality that suits the connection (`client/source/player/steps.c`). The server makes the lower ones from the source it already has, and every piece starts on a keyframe at the same moment, so they play one after the other without a break. A download that goes quiet is carried on from the same byte over a new connection.
+
 Thumbnails are resized and laid out for the GPU on the PC, and come several to a request.
 
 ## Pictures and sounds
 
-`tools/brand/tv_scene.py` models the living room in Blender. The renders are kept in `tools/brand/art`, so a normal build only puts them together (`tools/brand/make_brand.py`). `--render <blender.exe>` makes them again. `tools/import_sounds.py` converts Kenney's recordings, `tools/make_font.py` the lettering, and `tools/make_atlas.py` draws the icons.
+`tools/brand/tv_scene.py` models the living room in Blender. The renders are kept in `tools/brand/art`, so a normal build only puts them together (`tools/brand/make_brand.py`). `--render <blender.exe>` makes them again. `tools/import_sounds.py` cuts and levels the recordings in `tools/sfx/recordings`, `tools/make_font.py` the lettering, and `tools/make_atlas.py` draws the icons.
 
 ## Making a release
 

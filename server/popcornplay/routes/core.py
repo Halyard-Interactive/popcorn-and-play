@@ -22,6 +22,7 @@ async def health(authorization: str | None = Header(default=None), x_3ds: str | 
         "app": "popcornplay",
         "version": __version__,
         "api": API_VERSION,
+        "steps": True,  # plays a video in several qualities at once (transcode: steps)
         "ytdlp": tools.ytdlp_version(),
         "ffmpeg": tools.ffmpeg_version(),
         "deno": tools.deno_version(),

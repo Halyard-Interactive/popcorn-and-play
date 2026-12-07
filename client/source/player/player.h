@@ -34,6 +34,7 @@ typedef struct {
     int vis_w, vis_h, fps;
     int video_kbps, audio_kbps;
     char quality[16];  // the server's name for it ("ultraplus" is 9 letters)
+    char step[16];     // the one of the part playing now: lower than `quality` while the connection is slow
     bool audio_only;      // the Audio only quality: sound, no picture (the screen shows the thumbnail)
     char audio_lang[12];  // the soundtrack's language, as the server picked it
     bool saved, subscribed;
@@ -51,6 +52,8 @@ typedef struct {
 // Stats for nerds.
 typedef struct {
     int decoded, shown, dropped, stalls, underruns;
+    int steps;                       // how often the quality was changed for the connection
+    int resumed;                     // segments carried on over a new connection
     float decode_ms, decode_ms_max;  // per frame
     float buffer_s;                  // seconds loaded ahead of the playhead
     float net_kbps;                  // download speed, recent segments
@@ -80,6 +83,8 @@ bool player_open_offline(const char* dir, const char* video_id, const char* titl
 // memory), so player_open starts at once. False when it can't now (Playback+ off, or a video
 // still loading): warm the server up instead.
 bool player_prepare(const char* video_id, const char* quality);
+// The video is short of what it needs from the connection: other things can wait.
+bool player_hungry(void);
 // Change quality mid-video: the last picture stays on screen, playback goes on from the same moment.
 void player_switch_quality(const char* quality);
 // True from player_switch_quality until the new quality's first picture.

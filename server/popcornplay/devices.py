@@ -32,7 +32,8 @@ SCHEMA: dict[str, tuple] = {
     "autoplay": ("bool",),
     "dim_secs": ("int", 0, 600),
     "playback_plus": ("bool",),  # loads further ahead, keeps the last seconds, starts sooner
-    "ambient": ("bool",),  # Ambient mode: the video's colours glow around it  # bottom screen dims after this long without a press in the player; 0 never
+    "ambient": ("bool",),  # Ambient mode: the video's colours glow around it
+    "start_lists": ("bool",),  # opens on the lists and their tabs, not the title's buttons
     "show_stats": ("bool",),
     "console_lang": ("str", 8),  # reported by the 3DS (its system language); changing it does nothing
 }

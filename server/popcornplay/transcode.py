@@ -12,6 +12,11 @@ Segment n always covers media time [4n, 4n + 4), whichever ffmpeg run made it,
 so a seek just starts a new run at the segment wanted ("epoch") and every
 segment already on disk stays valid. Finished segments stay in the cache
 (size-capped, least recently used goes first).
+
+Steps: when the 3DS's connection slows down, it asks for the next segments in a
+lower quality (/stream/...?q=std) and goes back up later. They're made from the
+source the session already has, and every segment starts on a keyframe at the
+same media time, so the 3DS plays them one after the other without a break.
 """
 
 from __future__ import annotations
@@ -35,6 +40,9 @@ CODED_W, CODED_H = 512, 256
 SCREEN_W, SCREEN_H = 400, 240
 AUDIO_RATE = 32000
 IDLE_TIMEOUT = 180
+STEPS = ("low", "std", "high", "ultra", "ultraplus")  # from the least data to the most
+STEP_IDLE = 25  # a step nobody asked for in this long stops converting (what it made stays)
+KEEP_SENT = 4  # segments kept as they were sent, so a broken-off download can be carried on
 
 
 @dataclass(frozen=True)
@@ -105,7 +113,8 @@ def ffmpeg_args(video_in: str, audio_in: str, start_seg: int, out_dir: Path, epo
         "-crf", str(profile.crf), "-maxrate", str(profile.maxrate), "-bufsize", str(profile.maxrate * 2),
         "-x264-params", "ref=1:bframes=0:sliced-threads=0:slices=1:scenecut=0:keyint=600:min-keyint=1:rc-lookahead=12",
         "-force_key_frames", f"expr:gte(t,n_forced*{SEG})",
-        "-c:a", "libmp3lame", "-b:a", f"{profile.abr}k", "-ar", str(AUDIO_RATE), "-ac", "2",
+        # No bit reservoir: every MP3 frame stands on its own, so the sound can go on from another step.
+        "-c:a", "libmp3lame", "-reservoir", "0", "-b:a", f"{profile.abr}k", "-ar", str(AUDIO_RATE), "-ac", "2",
         "-f", "hls", "-hls_time", str(SEG), "-hls_list_size", "0", "-hls_segment_type", "mpegts",
         "-hls_flags", "independent_segments+temp_file", "-start_number", str(start_seg),
         "-hls_segment_filename", str(out_dir / "seg_%05d.ts"), str(out_dir / f"run{epoch}.m3u8"),
@@ -191,6 +200,11 @@ class Session:
         self.last_at = 0.0
         self.reported_at = 0.0
         self.audio_lang = ""
+        self.audio_key = audio_key
+        self.src_fps = float(fps)
+        self.asked = time.time()
+        self.lower: dict[str, Session] = {}  # the other steps, made when first asked for
+        self.sent: dict[tuple[str, int], bytes] = {}
 
     def note_position(self, pos: float) -> float:
         """Seconds watched since the last report (seeks and pauses don't count)."""
@@ -213,6 +227,48 @@ class Session:
         except OSError:
             pass
 
+    @property
+    def steps(self) -> list[str]:
+        """The qualities its segments can be had in: its own and the ones below."""
+        if self.profile_name not in STEPS:
+            return []
+        return list(STEPS[: STEPS.index(self.profile_name) + 1])
+
+    def step(self, name: str) -> "Session":
+        """This video in another quality, from the same source (its own for a name it doesn't have)."""
+        if not name or name == self.profile_name or name not in self.steps:
+            return self
+        s = self.lower.get(name)
+        if s is None:
+            fps = out_fps(self.src_fps, PROFILES[name].fps_cap)
+            s = Session(self.video_id, name, self.duration, self.video_in, self.audio_in, self.vis, fps, [], self.audio_key)
+            self.lower[name] = s
+        return s
+
+    def rest(self, but: "Session") -> None:
+        """Stop converting in the steps that aren't being watched."""
+        now = time.time()
+        for s in (self, *self.lower.values()):
+            if s is not but and s.run and s.run.alive and now - s.asked > STEP_IDLE:
+                s.run.stop()
+                print(f"[play] {self.video_id}: {s.profile_name} not needed for now", flush=True)
+
+    async def packed(self, name: str, n: int) -> bytes | None:
+        """Segment n in the step asked for. The latest ones are kept as they were sent."""
+        s = self.step(name)
+        key = (s.profile_name, n)
+        self.touch()
+        s.asked = time.time()
+        self.rest(s)
+        data = self.sent.get(key)
+        if data is None:
+            data = await s.segment(n)
+            if data is not None:
+                self.sent[key] = data
+                while len(self.sent) > KEEP_SENT:
+                    self.sent.pop(next(iter(self.sent)))
+        return data
+
     async def _ensure_run(self, n: int) -> None:
         async with self.lock:
             r = self.run
@@ -222,7 +278,7 @@ class Session:
                 r.stop()
             self.epoch += 1
             self.run = Run(self, n, self.epoch)
-            print(f"[play] {self.video_id}: ffmpeg run {self.epoch} from segment {n}", flush=True)
+            print(f"[play] {self.video_id}: {self.profile_name} from segment {n} (run {self.epoch})", flush=True)
 
     async def segment(self, n: int, timeout: float = 30) -> bytes | None:
         """The CTS1 segment n, or None past the end."""
@@ -255,6 +311,9 @@ class Session:
         return await asyncio.get_running_loop().run_in_executor(None, repack.repack, data, n, epoch, SEG * 1000, self.meta, last)
 
     def stop(self) -> None:
+        for s in self.lower.values():
+            s.stop()
+        self.sent.clear()
         if self.run:
             self.run.stop()
         for d in self.downloads:
@@ -307,6 +366,7 @@ async def open_session(video_id: str, profile_name: str, lang: str = "") -> tupl
     s = Session(video_id, profile_name if profile_name in PROFILES else "std", duration,
                 video_in, source_url(dls[-1]), vis, fps, dls, akey)  # fmt: skip
     s.audio_lang = (choice.audio.get("language") or "").lower()
+    s.src_fps = float(choice.fps or 0)
     _sessions[s.id] = s
     return s, d
 
@@ -334,7 +394,7 @@ def _drop_warm(keep: tuple | None = None) -> None:
             close(fut.result().id)
 
 
-async def prewarm(video_id: str, profile_name: str, lang: str, start_seg: int) -> None:
+async def prewarm(video_id: str, profile_name: str, lang: str, start_seg: int, first: str = "") -> None:
     key = (video_id, profile_name, lang)
     if key in _warm:
         return
@@ -352,7 +412,7 @@ async def prewarm(video_id: str, profile_name: str, lang: str, start_seg: int) -
     if _warm.get(key, (0, None))[1] is not fut:  # replaced while it opened
         close(s.id)
         return
-    await s._ensure_run(start_seg)
+    await s.step(first)._ensure_run(start_seg)
     print(f"[play] {video_id}: ready ahead of Play", flush=True)
 
 
@@ -385,7 +445,7 @@ def stop_all() -> None:
 def prune_cache() -> None:
     """Trim the cache to its cap, oldest first (runs on a worker thread; sessions are closed
     on the event loop by close_idle)."""
-    busy = {s.dir for s in _sessions.values()}
+    busy = {d.dir for s in list(_sessions.values()) for d in (s, *list(s.lower.values()))}
     root = settings.cache_dir
     if not root.exists():
         return

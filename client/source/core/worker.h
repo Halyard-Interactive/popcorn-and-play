@@ -23,6 +23,8 @@ typedef void (*JobRun)(void* arg, NetCtx* net);  // worker thread
 typedef void (*JobDone)(void* arg);              // UI thread
 
 bool workers_start(void);
+// While this says so, the pictures (Q_BULK, Q_PREFETCH) wait: a video needs the connection.
+void workers_wait_while(bool (*busy)(void));
 void workers_stop(void);
 // Returns false if the queue is full (the caller still owns arg).
 bool job_submit(JobQueue q, JobRun run, JobDone done, void* arg);

@@ -6,6 +6,7 @@
 
 #include "core/cts.h"
 #include "core/feed.h"
+#include "player/steps.h"
 #include "player/sync.h"
 #include "ui/nav.h"
 #include "ui/anim.h"
@@ -421,7 +422,134 @@ static void test_nav_stick_and_repeat(void) {
     CHECK(!repeat_step(&rep, 0, 0.016f) && repeat_step(&rep, -1, 0.016f));
 }
 
+// ---- quality steps, on connections that slow down and drop out ------------------------------------
+
+typedef float (*Line)(double t);  // the connection: kbps at a moment
+
+typedef struct {
+    int stalls, changes, lowest, last;
+    double waited, first_play;  // s spent waiting after it had started; when it started
+    float mean;                 // step
+} Watched;
+
+// Five minutes of a video loaded and played the way player.c does it, in 50 ms moments.
+static Watched watch(Line line, int top, float known, bool careful) {
+    static const float MOST[STEP_N] = {476, 828, 1560, 2360, 2760};
+    const float full = 60, dt = 0.05f;
+    Steps s;
+    steps_begin(&s, top, known, careful, 0);
+    Watched w = {0, 0, s.cur, 0, 0, -1, 0};
+    double pos = 1, loaded = 0, quiet = 0, began = 0;  // it was left 1 s into a segment
+    float got = 0, size = 0;
+    int step = -1, was = -1, count = 0;
+    bool playing = false, ran_out = false;
+    for (double t = 0; t < 300; t += dt) {
+        float ahead = (float)(loaded - pos);
+        if (step < 0 && ahead < full) {
+            step = steps_next(&s, ahead, full, t);
+            if (was >= 0 && step != was) w.changes++;
+            was = step;
+            size = MOST[step] * (0.45f + 0.25f * (float)(count % 3)) * 4000.0f / 8.0f;
+            got = 0;
+            quiet = t + 0.15;  // there and back
+            began = -1;
+        }
+        if (step >= 0 && t >= quiet) {
+            if (began < 0) began = t;
+            got += line(t) * 1000.0f / 8.0f * dt;
+            float ms = (float)(t - began) * 1000.0f;
+            if (got >= size) {
+                steps_got(&s, step, (size_t)size, ms);
+                loaded += 4;
+                count++;
+                w.mean += (float)step;
+                w.lowest = step < w.lowest ? step : w.lowest;
+                step = -1;
+            } else if (steps_give_up(&s, step, (size_t)got, (size_t)size, ms, ahead, t)) {
+                step = -1;
+            }
+        }
+        if (playing) {
+            pos += dt;
+            if (pos >= loaded) {
+                playing = false;
+                ran_out = true;
+                s.stalls++;
+                w.stalls++;
+            }
+        } else if ((loaded - pos) * 1000.0 >= steps_start_ms(&s, ran_out, full * 1000 - 8000)) {
+            playing = true;
+            if (w.first_play < 0) w.first_play = t;
+        } else if (w.first_play >= 0) {
+            w.waited += dt;
+        }
+    }
+    w.last = s.cur;
+    w.mean /= (float)(count ? count : 1);
+    return w;
+}
+
+static float line_home(double t) { (void)t; return 20000; }
+static float line_drops(double t) { return fmod(t, 45) > 30 && fmod(t, 45) < 43 ? 0 : 5000; }  // 13 s of nothing, again and again
+static float line_slow(double t) { (void)t; return 900; }
+static float line_bad(double t) { (void)t; return 330; }
+static float line_sinks(double t) { return t < 60 ? 5000 : t < 150 ? 700 : 5000; }
+static float line_shaky(double t) { return fmaxf(0, 900 + 800 * (float)sin(t * 0.9) + 500 * (float)sin(t * 0.13)); }
+
+static void test_steps_good_connection_stays_at_the_top(void) {
+    Watched w = watch(line_home, 3, 0, false);
+    CHECK(w.stalls == 0 && w.changes == 0 && w.lowest == 3);
+    CHECK(w.first_play < 1.0);
+    w = watch(line_home, 3, 0, true);  // away from home, speed not known: one step lower at first, then up once
+    CHECK(w.stalls == 0 && w.changes == 1 && w.last == 3);
+}
+
+static void test_steps_drop_outs_are_played_through(void) {
+    Watched w = watch(line_drops, 3, 5000, true);
+    CHECK(w.stalls == 0);
+    CHECK(w.changes <= 2);
+    CHECK(w.mean > 2.7f);
+}
+
+static void test_steps_slow_connection_settles(void) {
+    Watched w = watch(line_slow, 3, 0, true);
+    CHECK(w.stalls <= 1 && w.waited < 10);
+    CHECK(w.changes <= 3);
+    w = watch(line_shaky, 3, 0, true);
+    CHECK(w.stalls <= 1 && w.changes <= 5);
+    w = watch(line_bad, 3, 0, true);  // less than the lowest step's most: it can only wait now and then
+    CHECK(w.last == 0 && w.stalls <= 3);
+}
+
+static void test_steps_go_down_and_come_back(void) {
+    Watched w = watch(line_sinks, 3, 5000, true);
+    CHECK(w.stalls == 0);
+    CHECK(w.last == 3 && w.lowest <= 1);
+    CHECK(w.changes <= 6);
+}
+
+static void test_steps_rules(void) {
+    CHECK(step_index("ultra") == 3 && step_index("audio") == -1);
+    Steps s;
+    steps_begin(&s, 3, 6000, true, 0);
+    CHECK(s.cur == 3);
+    CHECK(steps_start_ms(&s, false, 60000) > 1000);  // not with one second loaded
+    CHECK(steps_start_ms(&s, false, 60000) < 4000);
+    s.stalls = 1;
+    CHECK(steps_start_ms(&s, true, 60000) >= 8000);  // ran out: more than the next segment
+    CHECK(steps_start_ms(&s, true, 6000) == 6000);
+    CHECK(steps_next(&s, 2, 60, 100) == 3);  // little loaded but fast: nothing to change
+    CHECK(!steps_give_up(&s, 3, 400000, 600000, 5000, 1, 100));  // two thirds are in: let it come
+    CHECK(steps_give_up(&s, 3, 50000, 600000, 5000, 1, 100) && s.cur < 2);
+    CHECK(!steps_give_up(&s, 0, 5000, 200000, 9000, 0, 100));  // nothing lower
+}
+
 int main(void) {
+    test_steps_good_connection_stays_at_the_top();
+    test_steps_drop_outs_are_played_through();
+    test_steps_slow_connection_settles();
+    test_steps_go_down_and_come_back();
+    test_steps_rules();
     test_nav_title_menu();
     test_nav_stick_and_repeat();
     test_spring_converges();

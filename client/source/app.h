@@ -21,6 +21,7 @@ typedef struct {
     bool online;       // last /health call succeeded
     bool checked;      // at least one /health answer (or failure) so far
     bool paired;
+    bool steps;        // it makes a video in several qualities at once (player/steps.h)
     char version[24];
     char ytdlp[24];
     char ffmpeg[24];
