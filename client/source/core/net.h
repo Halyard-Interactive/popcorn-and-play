@@ -1,4 +1,4 @@
-// HTTP to the Popcorn & Play server with libcurl. Each worker thread owns one NetCtx
+// HTTP to the PC's server (and public pages) with libcurl. Each worker thread owns one NetCtx
 // (a curl handle), so connections are reused (keep-alive) per thread.
 #pragma once
 #include <stdbool.h>
@@ -50,8 +50,10 @@ bool net_get_stream(NetCtx* ctx, const char* path, NetSink sink, void* user, Htt
 // The same from byte `from` on (a Range request): a copy that dropped carries on where it stopped.
 bool net_get_stream_from(NetCtx* ctx, const char* path, unsigned long long from, NetSink sink, void* user, HttpResp* out,
                          long timeout_ms);
-// A GET to a full public address (the address gist): nothing about this 3DS is sent.
+// GETs to a full public address (the address gist, GitHub releases): redirects are followed, and nothing
+// about this 3DS or its PC is sent.
 bool net_get_public(NetCtx* ctx, const char* url, HttpResp* out, long timeout_ms);
+bool net_get_stream_public(NetCtx* ctx, const char* url, unsigned long long from, NetSink sink, void* user, HttpResp* out, long timeout_ms);
 void http_resp_free(HttpResp* r);
 // Short human-readable reason for a failed request ("Server not reachable", ...).
 const char* net_error_text(const HttpResp* r);

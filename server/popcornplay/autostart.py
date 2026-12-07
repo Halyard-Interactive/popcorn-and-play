@@ -8,7 +8,7 @@ from pathlib import Path
 from .config import FROZEN
 
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
-NAME = "Popcorn & Play Server"
+NAME = "Popcorn & Play"
 OLD_NAMES = ("SoftTube Server", "CTRTube Server")  # entries the app made under earlier names
 
 

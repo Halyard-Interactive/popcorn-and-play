@@ -7,8 +7,7 @@
 Every orientation is stored: citro2d reads a texture region whose top and
 bottom are swapped as a *rotated* sprite, so corners can't be mirrored at
 draw time.
-  ic_*    20x20 icons in Refract's style (round caps, ~1.75/24 stroke)
-  logo_*  the Soft mark (squircle) and its play glyph, 64x64, shared with tools/brand
+  ic_*    20x20 icons (round caps, a firm stroke)
 
 Everything is drawn 8x oversized and filtered down, so edges are anti-aliased.
 
@@ -63,7 +62,7 @@ def shadow_quarter() -> Image.Image:
 class Pen:
     """Draw on a 20x20 grid at 8x, with round caps and joins."""
 
-    def __init__(self, stroke: float = 1.7) -> None:
+    def __init__(self, stroke: float = 2.1) -> None:
         self.img = Image.new("L", (ICON * SS, ICON * SS), 0)
         self.d = ImageDraw.Draw(self.img)
         self.w = stroke * SS
@@ -150,7 +149,7 @@ def icons() -> dict[str, Image.Image]:
     p.rrect(11.5, 3.5, 15.5, 16.5, 1.4, fill=True)
     out["ic_pause"] = p.done()
 
-    p = Pen(2.0)  # check
+    p = Pen(2.5)  # check
     p.line((4, 10.5), (8.3, 14.8), (16, 5.6))
     out["ic_check"] = p.done()
 
@@ -257,6 +256,12 @@ def icons() -> dict[str, Image.Image]:
     p.poly(hand)
     out["ic_like_on"] = p.done()
 
+    p = Pen()  # home: a little house
+    p.line((3, 9.6), (10, 3.4), (17, 9.6))
+    p.line((4.9, 8.4), (4.9, 16.6), (15.1, 16.6), (15.1, 8.4))
+    p.rrect(8.4, 11.4, 11.6, 16.6, 0.8, fill=True)
+    out["ic_home"] = p.done()
+
     p = Pen()  # language: a globe
     p.circle(10, 10, 7.5)
     p.line((2.5, 10), (17.5, 10))
@@ -274,22 +279,6 @@ def icons() -> dict[str, Image.Image]:
     p.line((6, 8), (8.8, 10.2), (6, 12.4))
     p.line((10.4, 12.6), (14, 12.6))
     out["ic_debug"] = p.done()
-    return out
-
-
-def logo_masks(size: int = 64) -> dict[str, Image.Image]:
-    """The app's mark, as masks: the squircle and the play glyph (tinted on the 3DS)."""
-    import sys
-
-    sys.path.insert(0, str(ROOT / "tools" / "brand"))
-    from make_brand import play_points, squircle_points  # noqa: PLC0415 - one geometry for every logo
-
-    out = {}
-    for name, pts in (("logo_mark", squircle_points()), ("logo_play", play_points())):
-        S = size * SS
-        m = Image.new("L", (S, S), 0)
-        ImageDraw.Draw(m).polygon([(x * S, y * S) for x, y in pts], fill=255)
-        out[name] = _down(m, (size, size))
     return out
 
 
@@ -328,8 +317,6 @@ def write_atlas() -> list[str]:
     solid = Image.new("L", (8, 8), 255)
     save("solid", solid)
     for name, img in icons().items():
-        save(name, img)
-    for name, img in logo_masks().items():
         save(name, img)
 
     # 1 px border copied from each image's own edge: scaled-up icons never pick up a neighbour's pixels.

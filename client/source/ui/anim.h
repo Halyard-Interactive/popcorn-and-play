@@ -2,7 +2,7 @@
 #pragma once
 #include <stdbool.h>
 
-// A damped spring with unit mass, described the way Refract describes them:
+// A damped spring with unit mass, described by what you see:
 // response = period of the undamped oscillation in seconds, damping = ratio
 // (1 = critically damped, < 1 overshoots). Retargeting keeps the velocity, so
 // motion is interruptible without jumps.

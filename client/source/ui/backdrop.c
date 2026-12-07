@@ -7,6 +7,7 @@
 #include "../core/config.h"
 #include "accent.h"
 #include "draw.h"
+#include "pics.h"
 #include "theme.h"
 
 #define BW 512
@@ -64,7 +65,7 @@ static void glow(float cx, float cy, float w, float h, float spread, u32 c) {
 typedef struct {
     float w, h, ox, t;
     bool top;
-    u32 bg, raised, accent, fill;
+    u32 bg, accent, fill;
 } P;
 
 static void base_gradient(const P* p, u32 top, u32 bottom) { draw_rect_vgrad(0, 0, p->w, p->h, top, bottom); }
@@ -279,7 +280,7 @@ void backdrop_render(void) {
     draw_set_alpha(1.0f);
     for (int i = 0; i < 2; i++) {
         P p = {i == 0 ? (float)TOP_W : (float)BOT_W, 240.0f, i == 0 ? 0.0f : 40.0f, moves ? g_time : 0.0f, i == 0,
-               TH_BG, TH_BG_RAISED, acc(), acc_fill()};
+               TH_BG, acc(), acc_fill()};
         C2D_TargetClear(s_rt[i], p.bg);
         C2D_SceneBegin(s_rt[i]);
         PATTERNS[th].fn(&p);
@@ -292,6 +293,10 @@ void backdrop_render(void) {
 
 void backdrop_part(bool top, float x, float y, float w, float h, float a0, float a1) {
     if (w <= 0 || h <= 0) return;
+    if (!themed() && pic_ready(top ? PIC_ROOM : PIC_WOOD)) {
+        pic_draw_part(top ? PIC_ROOM : PIC_WOOD, x, y, w, h, x, y, a0, a1);
+        return;
+    }
     if (!themed() || s_drawn != theme_index()) {
         draw_rect_vgrad(x, y, w, h, col_fade(TH_BG, a0), col_fade(TH_BG, a1));
         return;
@@ -310,3 +315,11 @@ void backdrop_part(bool top, float x, float y, float w, float h, float a0, float
 }
 
 void backdrop_fill(bool top) { backdrop_part(top, 0, 0, top ? TOP_W : BOT_W, 240, 1, 1); }
+
+void backdrop_television(void (*picture)(void)) {
+    if (!themed() && pic_ready(PIC_SET)) pic_draw(PIC_SET, 0, 0, 0, 1);
+    else backdrop_fill(true);
+    draw_rect(TV_X - 2, TV_Y - 2, TV_W + 4, TV_H + 4, 0xFF0A0806u);
+    if (picture) picture();
+    pic_draw(PIC_TV, 0, 0, 0, 1);
+}

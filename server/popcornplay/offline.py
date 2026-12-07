@@ -29,7 +29,7 @@ from .config import settings
 QUALITIES = ("audio", "low", "std", "high", "ultra")
 # Typical sizes (whole kbit/s, picture and sound), for estimates on the 3DS and the dashboard.
 KBPS = {"audio": 130, "low": 420, "std": 800, "high": 1500, "ultra": 2100}
-THUMBS = [(96, 54, False), (272, 153, False), (80, 45, True), (320, 180, False)]
+THUMBS = [(96, 54, False), (256, 144, False), (80, 45, True), (320, 180, False)]
 FILES = ("video.ctp", "index.bin", "info.json")
 SEGMENT_WAIT = 600  # seconds for one segment at most (a slow source, a slow preset)
 

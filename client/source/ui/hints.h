@@ -1,6 +1,5 @@
-// Button legend: a slim bar along the bottom of the top screen saying what the
-// buttons do on this screen right now ("Ⓐ Play  Ⓧ Remove  L R Tabs").
-// Buttons are drawn as small shapes with their letters, like on the console.
+// The line along the bottom of the top screen that says what the buttons do right now
+// ("A Play  X Remove  L R Tabs"), as in the sister apps: cream buttons, light words.
 #pragma once
 #include <stdbool.h>
 
@@ -21,6 +20,6 @@ typedef struct {
 #define HINTS_H 22.0f
 
 void hints_init(void);
-// Draws the bar at the bottom of the top screen. on_media: over video (darker scrim, no panel).
+// Draws the line. on_media: over the video, on a dark edge of its own.
 // Labels are cached and only rebuilt when the hints change.
 void hints_draw(const Hint* hints, int n, bool on_media);

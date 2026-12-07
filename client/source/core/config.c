@@ -49,6 +49,8 @@ unsigned g_config_rev;
 #define OLD_DIR_RAW "/3ds/ctrtube"
 #define DIR_RAW "/3ds/popcornplay"
 
+static bool s_from_softtube;
+
 void config_folder_init(void) {
     mkdir("sdmc:/3ds", 0777);
     FS_Archive sd;
@@ -60,6 +62,7 @@ void config_folder_init(void) {
         if (old) {
             FSDIR_Close(d);
             Result rc = FSUSER_RenameDirectory(sd, fsMakePath(PATH_ASCII, OLD_DIR_RAW), sd, fsMakePath(PATH_ASCII, DIR_RAW));
+            s_from_softtube = R_SUCCEEDED(rc);
             log_printf("settings and downloads from SoftTube: %s (0x%08lX)", R_SUCCEEDED(rc) ? "carried over" : "couldn't move them",
                        (unsigned long)rc);
         }
@@ -139,6 +142,10 @@ void config_load(void) {
     g_config.monkey = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(root, "monkey"));
     g_config.gallery = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(root, "gallery"));
     cJSON_Delete(root);
+    if (s_from_softtube) {  // its highlight and background were picked for another look: start with this one's
+        g_config.accent = g_config.theme = 0;
+        config_save();
+    }
 }
 
 static char* serialize(void) {

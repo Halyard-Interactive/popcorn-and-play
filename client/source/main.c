@@ -26,6 +26,7 @@
 #include "player/player.h"
 #include "ui/accent.h"
 #include "ui/draw.h"
+#include "ui/pics.h"
 #include "ui/screens/screens.h"
 #include "ui/tex.h"
 #include "ui/text.h"
@@ -33,8 +34,6 @@
 
 static int s_link_sock = -1;
 
-// Dev only (config "autopilot": true): presses buttons on a timeline so the UI
-// can be checked in an emulator without a person at the controls.
 // Dev only (config "monkey": true): random presses, taps, double taps, double presses and swipes for
 // as long as it runs, to shake out freezes and crashes in the emulator. Never START (it restarts the
 // app); the keyboard is skipped (see keyboard_input).
@@ -102,68 +101,57 @@ static void monkey(Input* in) {
 #undef RND
 }
 
-// A step with KEY_TOUCH touches the bottom screen at (x, y) for dur seconds, sliding to (x2, y2) if set.
+// Dev only (config "autopilot": true): presses buttons on a timeline, so the app can be checked in an emulator
+// without a person at the controls. The steps are lines in autopilot.txt in the app's folder:
+//   <seconds> <button>                    A B X Y L R ZL ZR UP DOWN LEFT RIGHT START SELECT
+//   <seconds> TOUCH x y [x2 y2 seconds]   a touch, or a slide to (x2, y2)
+//   <seconds> SHOT                        both screens to the server's logs/shots
+//   <seconds> HOME | RETURN               the app's side of going to the HOME menu, and coming back
+typedef struct {
+    float t, x, y, x2, y2, dur;
+    u32 keys;
+    char what[12];
+} Step;
+
+static int load_steps(Step* out, int cap) {
+    static const struct { const char* name; u32 key; } KEYS[] = {
+        {"A", KEY_A}, {"B", KEY_B}, {"X", KEY_X}, {"Y", KEY_Y}, {"L", KEY_L}, {"R", KEY_R}, {"ZL", KEY_ZL}, {"ZR", KEY_ZR},
+        {"UP", KEY_DUP}, {"DOWN", KEY_DDOWN}, {"LEFT", KEY_DLEFT}, {"RIGHT", KEY_DRIGHT}, {"START", KEY_START}, {"SELECT", KEY_SELECT},
+        {"TOUCH", KEY_TOUCH}};
+    FILE* f = fopen(APP_DIR "/autopilot.txt", "r");
+    if (!f) return 0;
+    char line[120];
+    int n = 0;
+    while (n < cap && fgets(line, sizeof line, f)) {
+        Step s = {0};
+        if (sscanf(line, "%f %11s %f %f %f %f %f", &s.t, s.what, &s.x, &s.y, &s.x2, &s.y2, &s.dur) < 2) continue;
+        for (size_t i = 0; i < sizeof KEYS / sizeof KEYS[0]; i++)
+            if (strcmp(s.what, KEYS[i].name) == 0) s.keys = KEYS[i].key;
+        out[n++] = s;
+    }
+    fclose(f);
+    return n;
+}
+
 static void autopilot(Input* in) {
-    static const struct { float t; u32 keys; const char* what; float x, y, x2, y2, dur; } steps[] = {
-        // A walk through the app (and the screenshots for the README): History, the player, a download.
-        {8.0f, KEY_R, "tab"},
-        {8.4f, KEY_R, "tab"},
-        {8.8f, KEY_R, "History"},
-        {11.0f, 0, "SHOT home"},
-        {12.0f, KEY_A, "play"},
-        {18.0f, 0, "SHOT player"},
-        {19.0f, KEY_TOUCH, "Download", 160, 215},
-        {19.8f, KEY_DUP, "up"},
-        {20.3f, KEY_DUP, "up (Standard)"},
-        {21.5f, 0, "SHOT download sheet"},
-        {22.5f, KEY_A, "download in Standard"},
-        {23.3f, KEY_A, "pause"},
-        {24.2f, KEY_B, "home"},
-        {25.2f, KEY_DDOWN, "next video"},
-        {26.2f, KEY_A, "play it"},
-        {31.0f, KEY_TOUCH, "Download", 160, 215},
-        {31.8f, KEY_DUP, "up"},
-        {32.3f, KEY_DUP, "up"},
-        {32.8f, KEY_DUP, "up"},
-        {33.3f, KEY_DUP, "up (Ultra)"},
-        {34.0f, KEY_A, "download in Ultra"},
-        {34.8f, KEY_A, "pause"},
-        {35.8f, KEY_B, "home"},
-        {36.8f, KEY_TOUCH, "stop the Now playing bar", 300, 160},
-        {37.8f, KEY_R, "Downloads"},
-        {60.0f, 0, "SHOT downloads"},
-        {61.0f, KEY_SELECT, "Settings"},
-        {62.0f, KEY_DDOWN, "down"},
-        {62.3f, KEY_DDOWN, "down"},
-        {62.6f, KEY_DDOWN, "down"},
-        {62.9f, KEY_DDOWN, "down"},
-        {63.2f, KEY_DDOWN, "down"},
-        {63.5f, KEY_DDOWN, "down"},
-        {63.8f, KEY_DDOWN, "down"},
-        {64.1f, KEY_DDOWN, "down"},
-        {64.4f, KEY_DDOWN, "down"},
-        {64.7f, KEY_DDOWN, "down"},
-        {65.0f, KEY_DDOWN, "down"},
-        {66.5f, 0, "SHOT settings"},
-        {68.0f, KEY_B, "back"},
-    };
-    static size_t next;
+    static Step steps[160];
+    static int count = -1, next;
     static struct { bool on, first; float t0, dur, x, y, x2, y2; } touch;
-    while (next < sizeof steps / sizeof steps[0] && g_time >= steps[next].t) {
-        if (steps[next].keys == KEY_TOUCH) {
-            float x2 = steps[next].x2 > 0 ? steps[next].x2 : steps[next].x, y2 = steps[next].y2 > 0 ? steps[next].y2 : steps[next].y;
-            touch = (typeof(touch)){true, true, g_time, steps[next].dur > 0.02f ? steps[next].dur : 0.02f,
-                                    steps[next].x, steps[next].y, x2, y2};
-        } else if (steps[next].keys == 0 && strncmp(steps[next].what, "SHOT", 4) == 0) {
-            shot_request();  // both screens to the server's logs/shots
-        } else if (steps[next].keys == 0 && strstr(steps[next].what, "HOME")) {
-            app_simulate_home(strstr(steps[next].what, "back") == NULL);
-        } else {
-            in->down |= steps[next].keys;
-            in->held |= steps[next].keys;  // a real press is "held" on its first frame too
+    if (count < 0) count = load_steps(steps, 160);
+    while (next < count && g_time >= steps[next].t) {
+        const Step* s = &steps[next++];
+        if (s->keys == KEY_TOUCH) {
+            bool slide = s->x2 > 0 || s->y2 > 0;
+            touch = (typeof(touch)){true, true, g_time, s->dur > 0.02f ? s->dur : 0.02f, s->x, s->y, slide ? s->x2 : s->x, slide ? s->y2 : s->y};
+        } else if (s->keys) {
+            in->down |= s->keys;
+            in->held |= s->keys;  // a real press is "held" on its first frame too
+        } else if (strcmp(s->what, "SHOT") == 0) {
+            shot_request();
+        } else if (strcmp(s->what, "HOME") == 0 || strcmp(s->what, "RETURN") == 0) {
+            app_simulate_home(s->what[0] == 'H');
         }
-        log_printf("autopilot %.1f: %s", g_time, steps[next].what);
-        next++;
+        log_printf("autopilot %.1f: %s", g_time, s->what);
     }
     if (touch.on) {
         float k = (g_time - touch.t0) / touch.dur;
@@ -247,6 +235,8 @@ int main(int argc, char** argv) {
 
     config_folder_init();
     draw_init();
+    pics_load_next();  // the dark room and the table: the first picture; the rest come in behind it (title.c)
+    pics_load_next();
     if (!backdrop_init()) log_printf("backdrop: no texture for theme backgrounds");
     if (!ambient_init()) log_printf("ambient: no texture for Ambient mode");
     if (!text_init()) log_printf("some fonts failed to load");
@@ -282,10 +272,10 @@ int main(int argc, char** argv) {
     log_printf("self-report: %s", json);
     app_post_selfreport_when_online(json);
 
-    app_set_screen(&SCREEN_SPLASH);
-    if (!net_ok) app_toast("Wi-Fi could not start", -1, TH_CRITICAL);
+    app_set_screen(&SCREEN_TITLE);
+    if (!net_ok) app_toast("Wi-Fi could not start", -1, TH_INK_BAD);
     else if (report.new3ds && !report.dsp_firmware)
-        app_toast("No sound: DSP firmware missing", -1, TH_CAUTION);
+        app_toast("No sound: DSP firmware missing", -1, TH_INK_WARN);
 
     Input in;
     memset(&in, 0, sizeof in);

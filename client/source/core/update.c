@@ -15,8 +15,13 @@
 #include "net.h"
 #include "offline.h"
 
-#define CHECK_PERIOD (30.0f * 60.0f)
-#define RETRY_PERIOD (2.0f * 60.0f)  // after a download that stopped part way
+#ifndef UPDATE_FROM
+#define UPDATE_FROM "https://github.com/ShadowsDistant/popcorn-and-play/releases"
+#endif
+#define LATEST UPDATE_FROM "/latest/download/latest.json"
+
+#define CHECK_PERIOD (60.0f * 60.0f)
+#define RETRY_PERIOD (3.0f * 60.0f)  // after a look that failed, or a download that stopped part way
 
 static LightLock s_lock;
 static UpdateInfo s_shared;  // written by the update thread under s_lock
@@ -24,7 +29,7 @@ static UpdateInfo s_ui;      // copy for the UI thread
 static Thread s_thread;
 static volatile bool s_busy;
 static bool s_restart;
-static float s_next_check = 3.0f;  // first check shortly after start-up
+static float s_next_check = 6.0f;  // first look once the opening is over
 
 static void set_state(UpdateState st, const char* error) {
     LightLock_Lock(&s_lock);
@@ -94,7 +99,7 @@ static void pause_ms(int ms) {
 }
 
 // Bring the whole file to the SD card. NULL on success, else why not.
-static const char* download(NetCtx* net, const char* path, u64 total, const char* file) {
+static const char* download(NetCtx* net, const char* url, u64 total, const char* file) {
     mkdir(UPDATES_DIR, 0777);
     u64 have = file_size(file);
     u64 freeb, all, used;
@@ -116,13 +121,13 @@ static const char* download(NetCtx* net, const char* path, u64 total, const char
         if (!s.f) return "Couldn't write to the SD card";
         setvbuf(s.f, NULL, _IOFBF, 64 * 1024);
         HttpResp r;
-        bool ok = net_get_stream_from(net, path, have, save_write, &s, &r, 300000);
+        bool ok = net_get_stream_public(net, url, have, save_write, &s, &r, 300000);
         if (fclose(s.f) != 0) s.write_failed = true;
         if (s_quit) return "Stopped";
         if (s.write_failed) return "Couldn't write to the SD card";
         u64 now = file_size(file);
         if (ok && now == total) break;
-        log_printf("update: %s stopped at %llu of %llu (HTTP %ld curl %d)%s", path, (unsigned long long)now,
+        log_printf("update: stopped at %llu of %llu (HTTP %ld curl %d)%s", (unsigned long long)now,
                    (unsigned long long)total, r.status, r.curl_code, s.gave_way ? ", a video is playing" : "");
         if (r.status == 416 || r.curl_code == CURLE_RANGE_ERROR) now = total + 1;  // can't carry on: from the start
         if (now > have && now <= total) idle = 0;
@@ -130,7 +135,7 @@ static const char* download(NetCtx* net, const char* path, u64 total, const char
         have = now;
         if (idle >= MAX_IDLE || (r.status >= 400 && r.status < 500 && r.status != 416)) {
             s_unfinished = true;
-            return ok ? "Download was damaged, try again" : net_error_text(&r);
+            return ok ? "The download was damaged" : "Couldn't download it from GitHub";
         }
         pause_ms(1000 + 2000 * idle);
     }
@@ -206,11 +211,10 @@ static const char* install(const char* file, u64 total, const char* want_sha) {
     return why;
 }
 
-static const char* fetch_and_install(NetCtx* net, const char* path, u64 total, const char* sha) {
-    if (strlen(sha) != 64 || !total) return "Bad update info from the server";
+static const char* fetch_and_install(NetCtx* net, const char* url, u64 total, const char* sha) {
     char file[96];
     saved_name(sha, file, sizeof file);
-    const char* why = download(net, path, total, file);
+    const char* why = download(net, url, total, file);
     return why ? why : install(file, total, sha);
 }
 
@@ -234,49 +238,66 @@ static void drop_old_files(const char* sha) {
     }
 }
 
+// A name from latest.json that goes into an address: letters, digits and ._- only.
+static bool plain_name(const char* s) {
+    if (!*s || *s == '.' || strlen(s) > 60) return false;
+    for (; *s; s++)
+        if (!((*s >= 'a' && *s <= 'z') || (*s >= 'A' && *s <= 'Z') || (*s >= '0' && *s <= '9') || *s == '.' || *s == '_' || *s == '-')) return false;
+    return true;
+}
+
 static void update_thread(void* unused) {
     (void)unused;
     NetCtx* net = net_ctx_new();
     HttpResp r;
-    char want_sha[65] = "";
     if (net) net_ctx_stop_flag(net, &s_quit);
     set_state(UPD_CHECKING, NULL);
-    if (!net || !net_get(net, "/update", &r, 6000)) {
-        set_state(UPD_FAILED, net ? net_error_text(&r) : "Out of memory");
+    if (!net || !net_get_public(net, LATEST, &r, 30000)) {
+        log_printf("update: no answer from GitHub (HTTP %ld curl %d)", net ? r.status : 0, net ? r.curl_code : 0);
+        set_state(UPD_FAILED, "Couldn't reach GitHub");
+        s_unfinished = true;
         if (net) http_resp_free(&r);
         goto out;
     }
     cJSON* root = cJSON_ParseWithLength(r.data, r.len);
     http_resp_free(&r);
-    const cJSON* build = cJSON_GetObjectItemCaseSensitive(root, "build");
-    const cJSON* size = cJSON_GetObjectItemCaseSensitive(root, "size");
-    const cJSON* sha = cJSON_GetObjectItemCaseSensitive(root, "sha256");
+    const cJSON* app = cJSON_GetObjectItemCaseSensitive(root, "app");
+    const cJSON* build = cJSON_GetObjectItemCaseSensitive(app, "build");
+    const cJSON* size = cJSON_GetObjectItemCaseSensitive(app, "size");
+    const cJSON* sha = cJSON_GetObjectItemCaseSensitive(app, "sha256");
+    const cJSON* file = cJSON_GetObjectItemCaseSensitive(app, "file");
+    const cJSON* tag = cJSON_GetObjectItemCaseSensitive(root, "tag");
     const cJSON* ver = cJSON_GetObjectItemCaseSensitive(root, "version");
-    if (!cJSON_IsNumber(build) || !cJSON_IsNumber(size) || !cJSON_IsString(sha)) {
+    const cJSON* notes = cJSON_GetObjectItemCaseSensitive(root, "notes");
+    if (!cJSON_IsNumber(build) || !cJSON_IsNumber(size) || size->valuedouble < 1 || !cJSON_IsString(sha) || strlen(sha->valuestring) != 64 ||
+        !cJSON_IsString(file) || !plain_name(file->valuestring) || !cJSON_IsString(tag) || !plain_name(tag->valuestring)) {
         cJSON_Delete(root);
-        set_state(UPD_FAILED, "Bad update info from the server");
+        set_state(UPD_FAILED, "GitHub's answer made no sense");
         goto out;
     }
-    unsigned server_build = (unsigned)build->valuedouble;
-    snprintf(want_sha, sizeof want_sha, "%s", sha->valuestring);
-    LightLock_Lock(&s_lock);
-    s_shared.build = server_build;
-    snprintf(s_shared.version, sizeof s_shared.version, "%s", cJSON_IsString(ver) ? ver->valuestring : "");
-    LightLock_Unlock(&s_lock);
+    char want_sha[65], url[256];
+    unsigned newest = (unsigned)build->valuedouble;
     u64 total = (u64)size->valuedouble;
+    snprintf(want_sha, sizeof want_sha, "%s", sha->valuestring);
+    snprintf(url, sizeof url, UPDATE_FROM "/download/%s/%s", tag->valuestring, file->valuestring);
+    LightLock_Lock(&s_lock);
+    s_shared.build = newest;
+    snprintf(s_shared.version, sizeof s_shared.version, "%s", cJSON_IsString(ver) ? ver->valuestring : "");
+    snprintf(s_shared.notes, sizeof s_shared.notes, "%s", cJSON_IsString(notes) ? notes->valuestring : "");
+    LightLock_Unlock(&s_lock);
     cJSON_Delete(root);
     drop_old_files(want_sha);
-    if (server_build <= g_app_build) {
+    if (newest <= g_app_build) {
         set_state(UPD_CURRENT, NULL);
         goto out;
     }
 
-    log_printf("update: build %u -> %u, %llu KB", g_app_build, server_build, (unsigned long long)(total / 1024));
+    log_printf("update: build %u -> %u, %llu KB", g_app_build, newest, (unsigned long long)(total / 1024));
     set_state(UPD_DOWNLOADING, NULL);
-    const char* why = fetch_and_install(net, "/update/cia", total, want_sha);
+    const char* why = fetch_and_install(net, url, total, want_sha);
     if (!why) {
         set_state(UPD_READY, NULL);
-        log_printf("update: installed build %u", server_build);
+        log_printf("update: installed build %u", newest);
     } else {
         set_state(UPD_FAILED, why);
     }
@@ -288,9 +309,9 @@ out:
 void update_init(void) {
     LightLock_Init(&s_lock);
     remove(APP_DIR "/games.json");  // 0.12.x kept the other games' builds here
-    if (envIsHomebrew()) {
-        s_shared.state = s_ui.state = UPD_OFF;  // .3dsx: development build
-    }
+#ifndef TEST_UPDATES
+    if (envIsHomebrew()) s_shared.state = s_ui.state = UPD_OFF;  // .3dsx: development build
+#endif
 }
 
 void update_check(void) {
@@ -309,7 +330,7 @@ void update_check(void) {
     if (!s_thread) s_busy = false;
 }
 
-void update_tick(bool server_online, float now) {
+void update_tick(float now) {
     LightLock_Lock(&s_lock);
     s_ui = s_shared;
     LightLock_Unlock(&s_lock);
@@ -317,7 +338,7 @@ void update_tick(bool server_online, float now) {
         s_unfinished = false;
         if (s_next_check > now + RETRY_PERIOD) s_next_check = now + RETRY_PERIOD;
     }
-    if (server_online && g_config.auto_update && now >= s_next_check && !s_busy) {
+    if (g_config.auto_update && now >= s_next_check && !s_busy) {
         s_next_check = now + CHECK_PERIOD;
         update_check();
     }

@@ -26,8 +26,7 @@ typedef struct {
 bool feed_parse(const char* json, size_t len, FeedPage* out);
 void feed_page_free(FeedPage* page);
 
-// "Kurzgesagt · 3 days ago · 1.2M views" style pieces (Refract content rules:
-// numerals, abbreviated units, no exclamation marks).
+// The pieces of a line like "Window Seat · 3 days ago · 1.2M views": numerals and short units.
 void format_age(int64_t now, int64_t then, char* out, size_t cap);
 void format_views(int64_t views, char* out, size_t cap);
 void format_duration(int secs, char* out, size_t cap);

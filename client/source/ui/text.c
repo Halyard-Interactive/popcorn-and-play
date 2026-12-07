@@ -8,7 +8,7 @@
 #include "textfit.h"
 
 static const char* FONT_FILES[F_COUNT] = {
-    "romfs:/font/large.bcfnt", "romfs:/font/title.bcfnt", "romfs:/font/head.bcfnt",
+    "romfs:/font/huge.bcfnt",  "romfs:/font/large.bcfnt", "romfs:/font/title.bcfnt", "romfs:/font/head.bcfnt",
     "romfs:/font/body.bcfnt",  "romfs:/font/meta.bcfnt",  "romfs:/font/small.bcfnt",
 };
 
@@ -179,6 +179,7 @@ bool label_make(Label* l, C2D_TextBuf buf, FontId f, const char* utf8, float max
     C2D_TextOptimize(&l->text);
     l->scale = c2d_scale(ctx.scale, ctx.font ? s_cell[f] : s_sys_cell);
     C2D_TextGetDimensions(&l->text, l->scale, l->scale, &l->w, &l->h);
+    l->several = lines > 1;
     l->valid = true;
     return true;
 }
@@ -191,4 +192,21 @@ void label_draw(const Label* l, float x, float y, u32 color) {
 
 void label_draw_right(const Label* l, float right, float y, u32 color) { label_draw(l, right - l->w, y, color); }
 
-void label_draw_center(const Label* l, float cx, float y, u32 color) { label_draw(l, cx - l->w * 0.5f, y, color); }
+void label_draw_center(const Label* l, float cx, float y, u32 color) {
+    if (!l->several) {
+        label_draw(l, cx - l->w * 0.5f, y, color);
+        return;
+    }
+    if (l->valid)  // each line on its own
+        C2D_DrawText(&l->text, C2D_WithColor | C2D_AlignCenter, floorf(cx), floorf(y), 0.5f, l->scale, l->scale, col_fade(color, draw_alpha()));
+}
+
+void label_draw_light(const Label* l, float x, float y, u32 color) {
+    label_draw(l, x, y + 1, TH_LIGHT_SHADOW);
+    label_draw(l, x, y, color);
+}
+
+void label_draw_light_center(const Label* l, float cx, float y, u32 color) {
+    label_draw_center(l, cx, y + 1, TH_LIGHT_SHADOW);
+    label_draw_center(l, cx, y, color);
+}

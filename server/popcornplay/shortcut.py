@@ -1,4 +1,4 @@
-"""The Start menu entry: "Popcorn & Play Server", pointing at this app wherever it is.
+"""The Start menu entry: "Popcorn & Play", pointing at this app wherever it is.
 Entries left from the app's earlier names are removed."""
 
 from __future__ import annotations
@@ -8,7 +8,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-NAME = "Popcorn & Play Server"
+NAME = "Popcorn & Play"
 OLD_NAMES = ("SoftTube Server", "CTRTube Server")
 
 
@@ -31,7 +31,7 @@ def ensure() -> None:
     script = (
         "$s = (New-Object -ComObject WScript.Shell).CreateShortcut($env:ST_LNK); "
         "$s.TargetPath = $env:ST_EXE; $s.WorkingDirectory = $env:ST_DIR; "
-        "$s.Description = 'Popcorn & Play Server: YouTube for your New 3DS'; $s.Save()"
+        "$s.Description = 'Popcorn & Play: YouTube for your New 3DS'; $s.Save()"
     )
     try:
         folder.mkdir(parents=True, exist_ok=True)

@@ -178,36 +178,98 @@ void draw_shadow(float x, float y, float w, float h, float spread, u32 c) {
     if (mw > 0 && mh > 0) draw_rect(x0 + q, y0 + q, mw, mh, c);
 }
 
-void draw_glass(float x, float y, float w, float h, float r, GlassKind kind) {
-    u32 fill = TH_GLASS_FILL;
-    float shadow = 0.55f;
-    switch (kind) {
-        case GLASS_THICK:
-            fill = TH_GLASS_FILL_THICK;
-            shadow = 0.7f;
-            break;
-        case GLASS_TINTED:
-            fill = acc_glass();
-            break;
-        case GLASS_CLEAR:
-            fill = TH_GLASS_FILL_CLEAR;
-            shadow = 0.0f;
-            break;
-        default:
-            break;
+static u32 darker(u32 c, float k) { return col_mix(0xFF000000u, c | 0xFF000000u, k); }
+
+// A face: gradient, a sheen over its upper part, a hairline edge.
+static void face_fill(float x, float y, float w, float h, float r, u32 top, u32 bottom, u32 edge, float sheen) {
+    draw_rrect_vgrad(x, y, w, h, r, top, bottom);
+    if (sheen > 0.0f)
+        draw_rrect_vgrad(x + 2, y + 1, w - 4, h * 0.46f, r > 4 ? r - 2 : r, col_fade(0x60FFFFFFu, sheen), 0x08FFFFFFu);
+    draw_rring(x, y, w, h, r, edge, edge);
+}
+
+void draw_card(float x, float y, float w, float h, float r) {
+    draw_shadow(x + 1, y + 4, w - 2, h - 2, 0.55f, 0x90000000u);
+    draw_rrect_vgrad(x, y, w, h, r, TH_CREAM_T, 0xFFE4F0F8u);
+    draw_rring(x, y, w, h, r, 0xFFFFFFFFu, TH_CREAM_EDGE);
+}
+
+static void face_colours(Face face, u32* top, u32* bottom, u32* edge) {
+    switch (face) {
+        case FACE_RED: *top = TH_RED_T, *bottom = TH_RED_B, *edge = 0x50FFFFFFu; break;
+        case FACE_GREEN: *top = TH_GREEN_T, *bottom = TH_GREEN_B, *edge = 0x50FFFFFFu; break;
+        case FACE_DARK: *top = TH_DARK_T, *bottom = TH_DARK_B, *edge = 0x34FFFFFFu; break;
+        case FACE_LIT: *top = lit_top(), *bottom = lit_bottom(), *edge = lit_edge(); break;
+        default: *top = TH_CREAM_T, *bottom = TH_CREAM_B, *edge = TH_CREAM_EDGE; break;
     }
-    // Shadow of a lifted surface (shadow-glass: 0 12px 32px -8px).
-    if (shadow > 0.0f) draw_shadow(x + 2, y + 6, w - 4, h - 4, 0.75f, col_fade(0xFF000000u, shadow));
-    // Tint with a soft sheen from above and the shade below (sheen and shade layer).
-    u32 sheen = col_over(fill | 0xFF000000u, 0x1AFFFFFFu);
-    u32 top = (sheen & 0x00FFFFFFu) | (fill & 0xFF000000u);
-    draw_rrect_vgrad(x, y, w, h, r, top, fill);
-    draw_rrect_vgrad(x, y + h * 0.55f, w, h * 0.45f, r, 0x00000000u, col_fade(TH_GLASS_SHADE, 0.6f));
-    // Rim: bright hairline at the top fading to a faint edge (rim-light).
-    draw_rring(x, y, w, h, r, TH_GLASS_RIM, TH_GLASS_RIM_SOFT);
-    // Specular: a crescent along the lit top edge.
-    float inset = r * 0.9f;
-    if (w > 2 * inset + 4) draw_rect_vgrad(x + inset, y + 1, w - 2 * inset, 1, 0x40FFFFFFu, 0x40FFFFFFu);
+}
+
+float draw_button(float x, float y, float w, float h, Face face, bool pressed, float lit) {
+    u32 top, bottom, edge, t2, b2, e2;
+    face_colours(face, &top, &bottom, &edge);
+    if (lit > 0.0f && face != FACE_LIT) {
+        face_colours(FACE_LIT, &t2, &b2, &e2);
+        top = col_mix(top, t2, lit), bottom = col_mix(bottom, b2, lit), edge = col_mix(edge, e2, lit);
+    }
+    float r = fminf(TH_R_BUTTON, h * 0.30f), sink = pressed ? 2.0f : 0.0f;
+    draw_shadow(x + 1, y + 4, w - 2, h - 2, 0.35f, pressed ? 0x60000000u : 0x90000000u);
+    draw_rrect(x, y + 3, w, h - 3, r, darker(bottom, 0.52f));  // the lip
+    if (pressed) top = darker(top, 0.92f), bottom = darker(bottom, 0.92f);
+    face_fill(x, y + sink, w, h - 3, r, top, bottom, edge, 1.0f);
+    return sink;
+}
+
+float draw_round_button(float cx, float cy, float r, Face face, bool pressed) {
+    u32 top, bottom, edge;
+    face_colours(face, &top, &bottom, &edge);
+    float sink = pressed ? 2.0f : 0.0f;
+    draw_shadow(cx - r + 1, cy - r + 5, 2 * r - 2, 2 * r - 2, 0.4f, 0x90000000u);
+    draw_rrect(cx - r, cy - r + 3, 2 * r, 2 * r, r, darker(bottom, 0.52f));
+    if (pressed) top = darker(top, 0.92f), bottom = darker(bottom, 0.92f);
+    face_fill(cx - r, cy - r + sink, 2 * r, 2 * r, r, top, bottom, edge, 0.0f);
+    draw_rrect_vgrad(cx - r * 0.72f, cy - r * 0.90f + sink, r * 1.44f, r * 0.72f, r * 0.36f, 0x60FFFFFFu, 0x08FFFFFFu);
+    return sink;
+}
+
+u32 button_ink(Face face, float lit) {
+    bool white = face == FACE_RED || face == FACE_GREEN || face == FACE_DARK;
+    return white ? col_mix(0xFFFFFFFFu, TH_INK, lit) : TH_INK;
+}
+
+void draw_row(float x, float y, float w, float h, float lit) {
+    u32 top = col_mix(0xFFFAFEFFu, lit_top(), lit), bottom = col_mix(0xFFE2EEF4u, lit_bottom(), lit),
+        edge = col_mix(0xFFACC4D2u, lit_edge(), lit);
+    draw_shadow(x + 1, y + 2, w - 2, h - 1, 0.25f, 0x80000000u);
+    face_fill(x, y, w, h, TH_R_ROW, top, bottom, edge, lit * 0.9f);
+}
+
+void draw_chip(float x, float y, float w, float h, float r) {
+    draw_rrect(x, y, w, h, r, TH_GLASS);
+    draw_rring(x, y, w, h, r, TH_GLASS_RIM, 0x18FFFFFFu);
+}
+
+void draw_track(float x, float y, float w, float h, float k, u32 c, bool on_cream) {
+    draw_rrect(x, y, w, h, h * 0.5f, on_cream ? TH_GROOVE_CREAM : TH_GROOVE);
+    if (!on_cream) draw_rring(x, y, w, h, h * 0.5f, 0x50000000u, 0x24FFFFFFu);
+    k = k < 0 ? 0 : (k > 1 ? 1 : k);
+    if (k > 0) draw_rrect(x, y, fmaxf(h, w * k), h, h * 0.5f, c);
+}
+
+void draw_toggle(float x, float y, float k) {
+    k = k < 0 ? 0 : (k > 1 ? 1 : k);
+    draw_rrect_vgrad(x, y, TOGGLE_W, TOGGLE_H, TOGGLE_H * 0.5f, col_mix(0xFFB4C0C8u, TH_GREEN_T, k), col_mix(0xFF9CA8B0u, TH_GREEN_B, k));
+    draw_rring(x, y, TOGGLE_W, TOGGLE_H, TOGGLE_H * 0.5f, 0x40000000u, 0x18000000u);
+    float r = 9.0f, cx = x + 12.0f + k * (TOGGLE_W - 24.0f);
+    draw_shadow(cx - r + 1, y + 4, 2 * r - 2, 2 * r - 1, 0.2f, 0x70000000u);
+    draw_circle(cx, y + TOGGLE_H * 0.5f, r, 0xFFFFFFFFu);
+}
+
+void draw_scrollbar(float x, float y0, float h, float content, float at) {
+    if (content <= h + 1.0f) return;
+    float bar = fmaxf(18.0f, h * h / content), k = at / (content - h);
+    k = k < 0 ? 0 : (k > 1 ? 1 : k);
+    draw_rrect(x, y0, 4, h, 2, 0x28DCF0FFu);
+    draw_rrect(x, y0 + (h - bar) * k, 4, bar, 2, 0xC8B8E4FFu);
 }
 
 void draw_icon(int atlas_idx, float x, float y, float size, u32 c) {
@@ -272,7 +334,7 @@ void draw_image_rounded(C2D_Image img, float x, float y, float w, float h, float
 }
 
 void draw_skeleton(float x, float y, float w, float h, float r, float t) {
-    u32 base = TH_FILL_2;
+    u32 base = 0x38A0B4C4u;
     draw_rrect(x, y, w, h, r, base);
     // A soft band sweeping left to right every duration-shimmer.
     float period = TH_DURATION_SHIMMER;

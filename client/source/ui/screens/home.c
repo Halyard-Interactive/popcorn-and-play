@@ -1,7 +1,6 @@
-// Home: four tabs (Subscriptions, Search, Watch Later, History), each its own
-// list on the bottom screen; the highlighted video large on the top screen,
-// with a legend of what the buttons do along its bottom edge.
-//   A play   X save to Watch Later (remove, in Later and History)   Y search
+// The lists: Subscriptions, Search, Watch Later, History and Downloads, each its own list on the bottom
+// screen; the highlighted video on the living room's television on the top screen.
+//   A play   X save to Watch Later (remove, in Later and History)   Y search   B the title screen
 //   L/R tabs   SELECT settings   touch: tabs, rows, pull down to refresh
 #include <math.h>
 #include <stdio.h>
@@ -24,6 +23,8 @@
 #include "../draw.h"
 #include "../backdrop.h"
 #include "../hints.h"
+#include "../menu.h"
+#include "../pics.h"
 #include "../scroll.h"
 #include "../tex.h"
 #include "../text.h"
@@ -34,35 +35,36 @@
 #define MAX_ITEMS 100
 
 // Bottom screen layout
-#define HEADER_H 40.0f
-#define LIST_TOP 44.0f
-#define SEARCH_H 40.0f  // the search field above the results
-#define ROW_H 68.0f
+#define HEADER_H 44.0f
+#define LIST_TOP 48.0f
+#define SEARCH_H 42.0f  // the search field above the results
+#define ROW_H 71.0f     // a card of 64, and the gap to the next: two fill the screen between header and tabs
+#define CARD_H 64.0f
+#define CARD_W 298.0f
 #define FOOTER_H 46.0f
 #define THUMB_W 96
 #define THUMB_H 54
-#define TB_X 8.0f
-#define TB_Y 186.0f
-#define TB_W 304.0f
-#define TB_H 46.0f
-#define LIST_BOTTOM_PAD 62.0f
+#define THUMB_X 12.0f
+#define TEXT_X 116.0f
+#define TEXT_W (8.0f + CARD_W - 8.0f - TEXT_X)
+#define TB_Y 190.0f  // the tabs
+#define TB_H 44.0f
+#define TB_STEP 61.4f
+#define TB_W 58.0f
+#define LIST_BOTTOM_PAD 60.0f
 
-// Top screen layout (the button legend takes the bottom HINTS_H pixels)
-#define HERO_W 272
-#define HERO_H 153
-#define HERO_X 64.0f
-#define HERO_Y 8.0f
-#define CAP_Y 167.0f  // the title card under the hero
-#define CAP_H 44.0f
-#define BACK_W 80  // the server's ambient gradient
-#define BACK_H 45
+// Top screen layout: the television (pics.h), the title card under it, the button line
+#define HERO_W TV_W
+#define HERO_H TV_H
+#define CAP_Y 173.0f
+#define CAP_H 43.0f
 #define HERO_SLOTS 6
 
-enum { TAB_SUBS, TAB_SEARCH, TAB_LATER, TAB_HISTORY, TAB_DOWNLOADS, TAB_N };
+enum { TAB_SUBS = HOME_SUBS, TAB_SEARCH, TAB_LATER, TAB_HISTORY, TAB_DOWNLOADS, TAB_N };
 
 typedef struct {
     VideoItem v;
-    Label title, meta;
+    Label title, meta, length;
     bool labeled;
     float born;  // when it arrived: rows fade and rise in, one after another
 } Row;
@@ -89,7 +91,7 @@ typedef struct {
 
 typedef struct {
     char id[16];
-    Thumb hero, back;
+    Thumb hero;
     unsigned gen;
     float used;
 } HeroSlot;
@@ -107,10 +109,12 @@ static Spring s_hero_fade;
 
 static int s_tab, s_tab_prev;
 static Spring s_tab_t, s_lens;
+static bool s_back_down;
 static C2D_TextBuf s_static_buf, s_query_buf;
 static Label s_tab_label[TAB_N], s_tab_title[TAB_N];
 static Label s_empty_title[TAB_N], s_empty_sub[TAB_N];
-static Label s_pair_title, s_pair_step[3], s_guide_title, s_guide_sub, s_guide_step[3], s_off_title, s_off_step[3], s_demo_chip, s_err_title, s_pull_hint, s_offline, s_update_pill, s_end, s_end_sub, s_query, s_search_hint;
+static Label s_pair_title, s_pair_sub, s_pair_go, s_guide_title, s_guide_sub, s_guide_go, s_off_title, s_off_sub, s_off_go;
+static Label s_err_title, s_pull_hint, s_offline, s_update_pill, s_end, s_end_sub, s_query, s_search_hint;
 static char s_query_text[128];
 
 static float s_repeat_at;
@@ -143,25 +147,29 @@ static float list_top(int tab) { return LIST_TOP + (tab == TAB_SEARCH ? SEARCH_H
 static void make_row_labels(List* l, Row* r) {
     if (l == &s_lists[TAB_DOWNLOADS]) {
         int i = (int)(r - l->rows);
-        float tw = BOT_W - (12 + THUMB_W + 10) - 14;
+        float tw = TEXT_W;
         label_make(&r->title, l->buf, F_HEAD, r->v.title[0] ? r->v.title : "Getting the details", tw, 2);
         label_make(&r->meta, l->buf, F_META, i >= 0 && i < MAX_ITEMS ? s_dl_meta[i] : "", tw, 1);
+        char dur[16];
+        format_duration(r->v.duration, dur, sizeof dur);
+        if (!dur[0] || !label_make(&r->length, l->buf, F_SMALL, dur, 70, 1)) r->length.valid = false;
         r->labeled = true;
         return;
     }
     char meta[160], age[32], dur[16];
     format_age((int64_t)time(NULL), r->v.published, age, sizeof age);
     format_duration(r->v.duration, dur, sizeof dur);
-    const char* parts[3] = {r->v.channel, age, dur};
+    const char* parts[2] = {r->v.channel, age};
     meta[0] = 0;
-    for (int i = 0; i < 3; i++) {
+    for (int i = 0; i < 2; i++) {
         if (!parts[i][0]) continue;
         if (meta[0]) strncat(meta, " \xC2\xB7 ", sizeof meta - strlen(meta) - 1);
         strncat(meta, parts[i], sizeof meta - strlen(meta) - 1);
     }
-    float tw = BOT_W - (12 + THUMB_W + 10) - 14;
+    float tw = TEXT_W;
     label_make(&r->title, l->buf, F_HEAD, r->v.title, tw, 2);
     label_make(&r->meta, l->buf, F_META, meta, tw, 1);
+    if (!dur[0] || !label_make(&r->length, l->buf, F_SMALL, dur, 70, 1)) r->length.valid = false;
     r->labeled = true;
 }
 
@@ -318,7 +326,7 @@ static void feed_done(void* arg) {
         } else {
             snprintf(l->error, sizeof l->error, "%s", j->error);
             l->unpaired = j->status == 401;
-            if (l->count > 0 && j->tab == s_tab) app_toast(j->error, ui_ic_alert_idx, TH_CAUTION);
+            if (l->count > 0 && j->tab == s_tab) app_toast(j->error, ui_ic_alert_idx, TH_INK_WARN);
             if (j->tab == s_tab) sfx_play(SFX_ERROR);
         }
         C2D_TextBufClear(l->err_buf);
@@ -342,14 +350,12 @@ static void load_downloads(void) {
     for (int i = 0; i < n; i++) {
         const OffItem* d = &s_dl[i];
         vids[i] = d->v;
-        char size[24], dur[16];
+        char size[24];
         size_text(d->size, size, sizeof size);
-        format_duration(d->v.duration, dur, sizeof dur);
         int pct = (int)(d->progress * 100.0f + 0.5f);
         switch (d->state) {
             case OFF_SAVED:
-                snprintf(s_dl_meta[i], sizeof s_dl_meta[i], "%s \xC2\xB7 %s%s%s", offline_quality_name(d->quality), size,
-                         dur[0] ? " \xC2\xB7 " : "", dur);
+                snprintf(s_dl_meta[i], sizeof s_dl_meta[i], "%s \xC2\xB7 %s", offline_quality_name(d->quality), size);
                 break;
             case OFF_COPYING: snprintf(s_dl_meta[i], sizeof s_dl_meta[i], "Saving to the SD card \xC2\xB7 %d%%", pct); break;
             case OFF_READY:
@@ -380,7 +386,7 @@ static void load_downloads(void) {
     size_text(used, b, sizeof b);
     snprintf(line, sizeof line, "%s used \xC2\xB7 %s free", b, a);
     C2D_TextBufClear(s_dl_buf);
-    label_make(&s_dl_space, s_dl_buf, F_SMALL, line, 180, 1);
+    label_make(&s_dl_space, s_dl_buf, F_SMALL, line, 200, 1);
 }
 
 static void load_page(int tab, int page, bool refresh) {
@@ -462,8 +468,8 @@ static void act_run(void* arg, NetCtx* net) {
 
 static void act_done(void* arg) {
     ActJob* j = arg;
-    if (j->ok) app_toast(j->msg, ui_ic_later_idx, acc());
-    else app_toast("Couldn't reach the server", ui_ic_alert_idx, TH_CAUTION);
+    if (j->ok) app_toast(j->msg, ui_ic_later_idx, acc_fill());
+    else app_toast("Couldn't reach the server", ui_ic_alert_idx, TH_INK_WARN);
     free(j);
 }
 
@@ -514,7 +520,7 @@ static void x_action(void) {
 
 static void set_query_label(void) {
     C2D_TextBufClear(s_query_buf);
-    label_make(&s_query, s_query_buf, F_BODY, s_query_text[0] ? s_query_text : "Search YouTube", BOT_W - 80, 1);
+    label_make(&s_query, s_query_buf, F_BODY, s_query_text[0] ? s_query_text : "Search YouTube", BOT_W - 96, 1);
 }
 
 static void ask_query(void) {
@@ -561,17 +567,12 @@ static HeroSlot* hero_slot(const char* id, JobQueue q) {
     }
     if (!lru) lru = &s_hero[0];
     thumb_release(&lru->hero);
-    thumb_release(&lru->back);
     lru->gen++;
     snprintf(lru->id, sizeof lru->id, "%s", id);
     lru->used = g_time;
-    ThumbReq req[2] = {
-        {&lru->hero, &lru->gen, "", HERO_W, HERO_H, false},
-        {&lru->back, &lru->gen, "", BACK_W, BACK_H, true},
-    };
-    memcpy(req[0].id, lru->id, sizeof req[0].id);
-    memcpy(req[1].id, lru->id, sizeof req[1].id);
-    thumb_fetch_batch(req, 2, q);
+    ThumbReq req = {&lru->hero, &lru->gen, "", HERO_W, HERO_H, false};
+    memcpy(req.id, lru->id, sizeof req.id);
+    thumb_fetch_batch(&req, 1, q);
     return lru;
 }
 
@@ -606,8 +607,8 @@ static void hero_select(int item) {
     }
     snprintf(meta, sizeof meta, "%s%s%s%s%s%s", resume, v->channel, age[0] ? " \xC2\xB7 " : "", age,
              v->views > 0 ? " \xC2\xB7 " : "", v->views > 0 ? views : "");
-    label_make(&s_hero_title[k], s_hero_buf[k], F_TITLE, v->title, 352, 1);
-    label_make(&s_hero_meta[k], s_hero_buf[k], F_META, meta, 352, 1);
+    label_make(&s_hero_title[k], s_hero_buf[k], F_TITLE, v->title, 350, 1);
+    label_make(&s_hero_meta[k], s_hero_buf[k], F_META, meta, 350, 1);
     // Let the server resolve the video so Play starts fast, but only once the
     // highlight rests on it: scrolling past twenty videos shouldn't queue
     // twenty lookups on the server ahead of the one you pick.
@@ -674,7 +675,8 @@ static const Thumb* list_thumb(const char* id) {
     return NULL;
 }
 
-static void draw_hero_layer(int k, float alpha) {
+// What's on the television: video k's picture, and how far you watched it.
+static void draw_hero_picture(int k, float alpha) {
     if (!s_hero_has[k] || alpha <= 0.01f) return;
     const VideoItem* v = &s_hero_v[k];
     HeroSlot* h = NULL;
@@ -683,39 +685,39 @@ static void draw_hero_layer(int k, float alpha) {
     const Thumb* small = list_thumb(v->id);
     bool have_small = small && small->state == THUMB_READY;
     bool hero_ready = h && h->hero.state == THUMB_READY;
-    bool back_ready = h && h->back.state == THUMB_READY;
     float old = draw_alpha();
-    float bw = TOP_H * 16.0f / 9.0f, bx = (TOP_W - bw) * 0.5f;
-    if (have_small && (!back_ready || fade_in(&h->back) < 1.0f)) {
-        draw_set_alpha(old * alpha * 0.55f);
-        draw_image(thumb_image(small), bx, 0, bw, TOP_H, 1.0f);
-        draw_rect(0, 0, TOP_W, TOP_H, 0x66000000u);
-    }
-    if (back_ready) {
-        draw_set_alpha(old * alpha * fade_in(&h->back));
-        draw_image(thumb_image(&h->back), bx, 0, bw, TOP_H, 1.0f);
-        // Pools of light in the picture's own colours drift slowly over it (still with Reduce motion).
-        draw_ambient_light(0, 0, TOP_W, TOP_H, h->back.pal, fade_in(&h->back), g_config.reduce_motion ? 0.0f : g_time);
-    }
     draw_set_alpha(old * alpha);
-    draw_shadow(HERO_X + 4, HERO_Y + 8, HERO_W - 8, HERO_H - 6, 1.0f, 0x99000000u);
-    draw_rrect(HERO_X, HERO_Y, HERO_W, HERO_H, TH_RADIUS_LG, TH_BG_RAISED);
-    if (have_small && (!hero_ready || fade_in(&h->hero) < 1.0f)) {
-        draw_image_rounded(thumb_image(small), HERO_X, HERO_Y, HERO_W, HERO_H, TH_RADIUS_LG, 1.0f);
-    } else if (!hero_ready) {
-        draw_skeleton(HERO_X, HERO_Y, HERO_W, HERO_H, TH_RADIUS_LG, g_time);
-    }
-    if (hero_ready) draw_image_rounded(thumb_image(&h->hero), HERO_X, HERO_Y, HERO_W, HERO_H, TH_RADIUS_LG, fade_in(&h->hero));
-    draw_rring(HERO_X, HERO_Y, HERO_W, HERO_H, TH_RADIUS_LG, 0x33FFFFFFu, 0x0DFFFFFFu);
-    // Where you stopped last time.
+    if (have_small && (!hero_ready || fade_in(&h->hero) < 1.0f)) draw_image(thumb_image(small), TV_X, TV_Y, TV_W, TV_H, 1.0f);
+    else if (!hero_ready) draw_skeleton(TV_X, TV_Y, TV_W, TV_H, 2, g_time);
+    if (hero_ready) draw_image(thumb_image(&h->hero), TV_X, TV_Y, TV_W, TV_H, fade_in(&h->hero));
     if (v->position > 0 && v->duration > 0) {
-        float k2 = fminf(1.0f, (float)v->position / v->duration);
-        draw_rect(HERO_X + 10, HERO_Y + HERO_H - 8, HERO_W - 20, 3, 0x66FFFFFFu);
-        draw_rect(HERO_X + 10, HERO_Y + HERO_H - 8, (HERO_W - 20) * k2, 3, acc());
+        float w = TV_W - 36;
+        draw_shadow(TV_X + 18, TV_Y + TV_H - 14, w, 5, 0.2f, 0x90000000u);
+        draw_track(TV_X + 18, TV_Y + TV_H - 14, w, 5, (float)v->position / v->duration, acc(), false);
     }
-    draw_glass(12, CAP_Y, TOP_W - 24, CAP_H, TH_RADIUS_LG, GLASS_REGULAR);
-    label_draw(&s_hero_title[k], 24, CAP_Y + 3, TH_GLASS_LABEL);
-    label_draw(&s_hero_meta[k], 24, CAP_Y + 24, TH_GLASS_LABEL_SECONDARY);
+    draw_set_alpha(old);
+}
+
+static float hero_mix(void) { return s_hero_fade.x > 1 ? 1 : (s_hero_fade.x < 0 ? 0 : s_hero_fade.x); }
+
+static void draw_hero_pictures(void) {
+    bool two = s_hero_has[s_hero_slot ^ 1];
+    if (two && hero_mix() < 1.0f) draw_hero_picture(s_hero_slot ^ 1, 1.0f);
+    draw_hero_picture(s_hero_slot, two ? hero_mix() : 1.0f);
+}
+
+static void draw_hero_words(void) {
+    draw_card(14, CAP_Y, TOP_W - 28, CAP_H, 10);
+    bool two = s_hero_has[s_hero_slot ^ 1];
+    float f = two ? hero_mix() : 1.0f, old = draw_alpha();
+    for (int i = 0; i < 2; i++) {
+        int k = i ? s_hero_slot : s_hero_slot ^ 1;
+        float a = i ? fmaxf(0.0f, f * 2 - 1) : fmaxf(0.0f, 1 - f * 2);  // one's words are gone before the other's come
+        if (!s_hero_has[k] || a <= 0.01f) continue;
+        draw_set_alpha(old * (two ? a : 1.0f));
+        label_draw(&s_hero_title[k], 25, CAP_Y + 3, TH_INK);
+        label_draw(&s_hero_meta[k], 25, CAP_Y + 22, TH_INK_SOFT);
+    }
     draw_set_alpha(old);
 }
 
@@ -723,7 +725,7 @@ static void draw_hero_layer(int k, float alpha) {
 
 static void build_static_labels(void) {
     static const char* names[TAB_N] = {"Subscriptions", "Search", "Watch Later", "History", "Downloads"};
-    static const char* short_names[TAB_N] = {"Subs", "Search", "Later", "History", "Downloads"};
+    static const char* short_names[TAB_N] = {"New", "Search", "Later", "History", "Saved"};
     static const char* empty_t[TAB_N] = {"No videos yet", "Search YouTube", "Nothing saved yet", "Nothing watched yet",
                                          "No downloads yet"};
     static const char* empty_s[TAB_N] = {
@@ -735,31 +737,26 @@ static void build_static_labels(void) {
     };
     C2D_TextBufClear(s_static_buf);
     for (int i = 0; i < TAB_N; i++) {
-        label_make(&s_tab_label[i], s_static_buf, F_SMALL, short_names[i], 70, 1);
-        label_make(&s_tab_title[i], s_static_buf, F_LARGE, names[i], 220, 1);
-        label_make(&s_empty_title[i], s_static_buf, F_HEAD, empty_t[i], 280, 1);
-        label_make(&s_empty_sub[i], s_static_buf, F_META, empty_s[i], 270, 2);
+        label_make(&s_tab_label[i], s_static_buf, F_SMALL, short_names[i], 56, 1);
+        label_make(&s_tab_title[i], s_static_buf, F_LARGE, names[i], 210, 1);
+        label_make(&s_empty_title[i], s_static_buf, F_TITLE, empty_t[i], 270, 1);
+        label_make(&s_empty_sub[i], s_static_buf, F_META, empty_s[i], 262, 3);
     }
-    label_make(&s_demo_chip, s_static_buf, F_SMALL, "Sample feed", 100, 1);
-    label_make(&s_guide_title, s_static_buf, F_HEAD, "Set up your feed", 280, 1);
-    label_make(&s_guide_sub, s_static_buf, F_META, "Your subscriptions show up here once you sign in.", 280, 2);
-    label_make(&s_guide_step[0], s_static_buf, F_BODY, "A  Sign in with your YouTube account", 280, 1);
-    label_make(&s_guide_step[1], s_static_buf, F_META, "You get a code to enter at google.com/device.", 280, 1);
-    label_make(&s_guide_step[2], s_static_buf, F_META, "Or subscribe to channels from the player.", 280, 1);
-    label_make(&s_pair_title, s_static_buf, F_HEAD, "Pair this 3DS with your server", 290, 1);
-    label_make(&s_pair_step[0], s_static_buf, F_META, "1  On your PC, open Popcorn & Play Server (icon by the clock)", 290, 1);
-    label_make(&s_pair_step[1], s_static_buf, F_META, "2  Click Get a pairing code", 290, 1);
-    label_make(&s_pair_step[2], s_static_buf, F_META, "A  Enter the code on this 3DS", 290, 1);
-    label_make(&s_off_title, s_static_buf, F_HEAD, "Can't reach your Popcorn & Play server", 290, 1);
-    label_make(&s_off_step[0], s_static_buf, F_META, "1  Is the PC on, with Popcorn & Play Server running?", 290, 1);
-    label_make(&s_off_step[1], s_static_buf, F_META, "2  Is this 3DS on the same Wi-Fi as the PC?", 290, 1);
-    label_make(&s_off_step[2], s_static_buf, F_META, "A  Check again     SELECT  Settings", 290, 1);
-    label_make(&s_err_title, s_static_buf, F_HEAD, "Can't load this list", 280, 1);
+    label_make(&s_guide_title, s_static_buf, F_TITLE, "Sign in to YouTube", 270, 1);
+    label_make(&s_guide_sub, s_static_buf, F_META, "New videos from your channels show up here. You get a code to enter at google.com/device.", 262, 3);
+    label_make(&s_guide_go, s_static_buf, F_TITLE, "Get a code", 200, 1);
+    label_make(&s_pair_title, s_static_buf, F_TITLE, "Pair this 3DS with your PC", 270, 1);
+    label_make(&s_pair_sub, s_static_buf, F_META, "On the PC, double-click the Popcorn & Play icon by the clock, then click Get a pairing code.", 262, 3);
+    label_make(&s_pair_go, s_static_buf, F_TITLE, "Enter the code", 200, 1);
+    label_make(&s_off_title, s_static_buf, F_TITLE, "Can't reach your PC", 270, 1);
+    label_make(&s_off_sub, s_static_buf, F_META, "Is it on, with Popcorn & Play running by the clock? At home, is this 3DS on the same Wi-Fi?", 262, 3);
+    label_make(&s_off_go, s_static_buf, F_TITLE, "Look again", 200, 1);
+    label_make(&s_err_title, s_static_buf, F_TITLE, "Can't load this list", 270, 1);
     label_make(&s_pull_hint, s_static_buf, F_META, "Pull down to try again.", 260, 1);
-    label_make(&s_offline, s_static_buf, F_SMALL, "Server offline", 120, 1);
-    label_make(&s_update_pill, s_static_buf, F_SMALL, "Update ready \xC2\xB7 START", 150, 1);
-    label_make(&s_end, s_static_buf, F_HEAD, "You're all caught up", 260, 1);
-    label_make(&s_end_sub, s_static_buf, F_META, "That's the whole list. Pull down to refresh.", 280, 1);
+    label_make(&s_offline, s_static_buf, F_SMALL, "PC not found", 120, 1);
+    label_make(&s_update_pill, s_static_buf, F_SMALL, "Update ready", 150, 1);
+    label_make(&s_end, s_static_buf, F_HEAD, "That's everything", 260, 1);
+    label_make(&s_end_sub, s_static_buf, F_META, "Pull down at the top to refresh.", 280, 1);
     label_make(&s_search_hint, s_static_buf, F_SMALL, "Y", 20, 1);
     set_query_label();
 }
@@ -777,12 +774,13 @@ static void select_row(int i) {
     hero_select(i);
     float top = list_top(s_tab);
     float row_top = top + i * ROW_H;
-    float row_bot = row_top + ROW_H + (i == l->count - 1 ? FOOTER_H : 0);
+    float row_bot = row_top + CARD_H + (i == l->count - 1 ? FOOTER_H : 0);
     // Visible area: below the header (and the search field, which stays put).
-    float vis_top = l->scroll.pos + (s_tab == TAB_SEARCH ? LIST_TOP + SEARCH_H : HEADER_H + 4);
-    float vis_bot = l->scroll.pos + TB_Y - 6;
+    float vis_top = l->scroll.pos + top;
+    float edge = TB_Y - 5 - (player_mini_active() ? 45 : 0);  // the tabs, or the Now playing bar over them
+    float vis_bot = l->scroll.pos + edge;
     if (row_top < vis_top) scroller_scroll_to(&l->scroll, row_top - (vis_top - l->scroll.pos));
-    else if (row_bot > vis_bot) scroller_scroll_to(&l->scroll, row_bot - (TB_Y - 6));
+    else if (row_bot > vis_bot) scroller_scroll_to(&l->scroll, row_bot - edge);
     if (l->next_page >= 0 && i >= l->count - 6) load_page(s_tab, l->next_page, false);
 }
 
@@ -801,7 +799,7 @@ static void switch_tab(int t) {
     s_tab = t;
     spring_init(&s_tab_t, 0.0f, TH_SPRING_SMOOTH);
     spring_to(&s_tab_t, 1.0f);
-    spring_set(&s_lens, TH_SPRING_TRAVEL);
+    spring_set(&s_lens, TH_SPRING_SNAPPY);
     spring_to(&s_lens, (float)t);
     enter_tab(t);
 }
@@ -814,7 +812,7 @@ static void open_selected(void) {
         if (d->state != OFF_SAVED) {
             sfx_play(SFX_ERROR);
             app_toast(d->state == OFF_FAILED ? "This one failed: press X to remove it" : "Not saved yet: it plays once it's here",
-                      ui_ic_download_idx, TH_CAUTION);
+                      ui_ic_download_idx, TH_INK_WARN);
             return;
         }
         sfx_play(SFX_SELECT);
@@ -835,7 +833,7 @@ static void delete_download(void) {
         s_del_at = g_time;
         sfx_play(SFX_MOVE);
         app_toast(d->state == OFF_SAVED ? "Press X again to delete this download" : "Press X again to stop this download",
-                  ui_ic_trash_idx, TH_CAUTION);
+                  ui_ic_trash_idx, TH_INK_WARN);
         return;
     }
     s_del_id[0] = 0;
@@ -845,7 +843,7 @@ static void delete_download(void) {
         else player_close();
     }
     sfx_play(SFX_CLOSE);
-    app_toast(d->state == OFF_SAVED ? "Download deleted" : "Download stopped", ui_ic_check_idx, acc());
+    app_toast(d->state == OFF_SAVED ? "Download deleted" : "Download stopped", ui_ic_check_idx, acc_fill());
     offline_delete(d->v.id, d->quality);
     load_downloads();
     if (l->count > 0) hero_select(l->sel);
@@ -859,6 +857,51 @@ static int dir_from_input(const Input* in) {
     if (in->circle.dy < -40) dir = 1;
     return dir;
 }
+
+static void go_title(void) {
+    sfx_play(SFX_BACK);
+    app_curtain(&SCREEN_TITLE, NULL);
+}
+
+// What the one button of an empty list does.
+typedef enum { E_NONE, E_PAIR, E_LOOK, E_SIGN_IN, E_SEARCH } EmptyAction;
+
+static bool is_offline(void) { return g_server.checked && !g_server.online; }
+
+static EmptyAction empty_kind(int tab) {
+    const List* l = &s_lists[tab];
+    if (tab == TAB_DOWNLOADS) return E_NONE;
+    if (l->unpaired) return E_PAIR;
+    if (is_offline()) return E_LOOK;
+    if (tab == TAB_SUBS && l->setup) return E_SIGN_IN;
+    if (tab == TAB_SEARCH && !l->loading && !l->error[0]) return E_SEARCH;
+    return E_NONE;
+}
+
+static void empty_action(void) {
+    switch (empty_kind(s_tab)) {
+        case E_PAIR:
+            sfx_play(SFX_SELECT);
+            setup_open_pairing();
+            break;
+        case E_LOOK:
+            sfx_play(SFX_REFRESH);
+            app_check_server();
+            load_page(s_tab, 0, true);
+            break;
+        case E_SIGN_IN:
+            sfx_play(SFX_SELECT);
+            account_screen_open(&SCREEN_HOME);
+            break;
+        case E_SEARCH: ask_query(); break;
+        default: break;
+    }
+}
+
+// The button's place on the card an empty list shows.
+#define EMPTY_Y(tab) ((tab) == TAB_SEARCH ? 92.0f : 50.0f)
+#define EMPTY_BTN_Y 136.0f
+#define EMPTY_BTN_H 42.0f
 
 static void update(const Input* in, float dt) {
     List* l = L;
@@ -877,7 +920,11 @@ static void update(const Input* in, float dt) {
 
     if (in->down & KEY_SELECT) {
         sfx_play(SFX_OPEN);
-        app_set_screen(&SCREEN_SETTINGS);
+        settings_open(&SCREEN_HOME);
+        return;
+    }
+    if (in->down & KEY_B) {
+        go_title();
         return;
     }
     if (in->down & KEY_START) {
@@ -895,23 +942,9 @@ static void update(const Input* in, float dt) {
         return;
     }
     if (in->down & KEY_A) {
-        if (l->count == 0 && l->unpaired) {
-            sfx_play(SFX_SELECT);
-            setup_open_pairing();
-            return;
-        } else if (l->count == 0 && g_server.checked && !g_server.online) {
-            sfx_play(SFX_REFRESH);
-            app_check_server();
-            load_page(s_tab, 0, true);
-        } else if (s_tab == TAB_SUBS && l->count == 0 && l->setup) {
-            sfx_play(SFX_SELECT);
-            account_screen_open(&SCREEN_HOME);
-            return;
-        } else if (s_tab == TAB_SEARCH && l->count == 0) {
-            ask_query();
-        } else {
-            open_selected();
-        }
+        if (l->count == 0) empty_action();
+        else open_selected();
+        if (app_current_screen() != &SCREEN_HOME) return;
     }
     if (in->down & KEY_X) {
         if (s_tab == TAB_DOWNLOADS) delete_download();
@@ -923,7 +956,7 @@ static void update(const Input* in, float dt) {
     if (!s_off_switched && g_server.checked && !g_server.online && offline_saved_count() > 0) {
         s_off_switched = true;
         if (s_tab != TAB_DOWNLOADS) switch_tab(TAB_DOWNLOADS);
-        app_toast("No connection: your downloads still play", ui_ic_download_idx, acc());
+        app_toast("No connection: your downloads still play", ui_ic_download_idx, acc_fill());
     }
 
     warm_tick();
@@ -943,9 +976,17 @@ static void update(const Input* in, float dt) {
 
     float top = list_top(s_tab);
     update_scroll_range(l, s_tab);  // the Now playing bar comes and goes
-    float mini_y = TB_Y - 46;
+    float mini_y = TB_Y - 45;
     bool mini_touch = player_mini_hit(in->start_x, in->start_y, mini_y);
     if (mini_touch && player_mini_touch(in, mini_y) && app_current_screen() != &SCREEN_HOME) return;
+    if (in->touch_began) s_back_down = in->tx < BACK_X + BACK_W + 4 && in->ty < BACK_Y + BACK_H + 4;
+    if (in->touch_ended && s_back_down) {
+        s_back_down = false;
+        if (in->tx < BACK_X + BACK_W + 4 && in->ty < BACK_Y + BACK_H + 4) {
+            go_title();
+            return;
+        }
+    }
     if (!mini_touch && in->touch_began) {
         bool on_search = s_tab == TAB_SEARCH && in->ty >= LIST_TOP - 2 && in->ty < LIST_TOP + SEARCH_H - 4;
         s_dragging_list = !on_search && in->ty < TB_Y && in->ty >= HEADER_H;
@@ -960,7 +1001,10 @@ static void update(const Input* in, float dt) {
                 sfx_play(SFX_REFRESH);
                 load_page(s_tab, 0, true);
             }
-            if (in->moved <= 5) {
+            if (in->moved <= 5 && l->count == 0) {
+                if (in->ty >= EMPTY_BTN_Y && in->ty < EMPTY_BTN_Y + EMPTY_BTN_H) empty_action();
+                if (app_current_screen() != &SCREEN_HOME) return;
+            } else if (in->moved <= 5) {
                 float cy = in->ty + l->scroll.pos - top;
                 int row = (int)floorf(cy / ROW_H);
                 if (cy >= 0 && row >= 0 && row < l->count) {
@@ -971,7 +1015,7 @@ static void update(const Input* in, float dt) {
         } else if (s_tab == TAB_SEARCH && in->moved <= 8 && in->ty >= LIST_TOP - 2 && in->ty < LIST_TOP + SEARCH_H - 4) {
             ask_query();
         } else if (in->ty >= TB_Y && in->moved <= 8) {
-            int t = (int)((in->tx - TB_X) / (TB_W / TAB_N));
+            int t = (int)((in->tx - 6) / TB_STEP);
             if (t >= 0 && t < TAB_N) switch_tab(t);
         }
         s_dragging_list = false;
@@ -998,79 +1042,63 @@ static void update(const Input* in, float dt) {
 // ---- drawing --------------------------------------------------------------------------------------
 
 static void draw_search_field(float ox) {
-    float y = LIST_TOP + 2;
-    draw_glass(10 + ox, y, BOT_W - 20, 32, 16, GLASS_REGULAR);
-    draw_icon(ui_ic_search_idx, 20 + ox, y + 7, 18, TH_GLASS_LABEL_SECONDARY);
-    label_draw(&s_query, 44 + ox, y + (32 - s_query.h) * 0.5f, s_query_text[0] ? TH_GLASS_LABEL : TH_GLASS_LABEL_SECONDARY);
-    draw_rrect(BOT_W - 40 + ox, y + 7, 20, 18, 6, TH_FILL_2);
-    label_draw_center(&s_search_hint, BOT_W - 30 + ox, y + 8, TH_GLASS_LABEL_SECONDARY);
+    float y = LIST_TOP + 1;
+    draw_row(8 + ox, y, CARD_W, 34, 0);
+    draw_icon(ui_ic_search_idx, 18 + ox, y + 8, 18, TH_INK_SOFT);
+    label_draw(&s_query, 43 + ox, y + (34 - s_query.h) * 0.5f, s_query_text[0] ? TH_INK : TH_INK_FAINT);
+    key_draw(CARD_W - 18 + ox, y + 17, &s_search_hint, true);
+}
+
+// A card in place of the list: what's the matter, and the one button that helps.
+static void draw_notice(int tab, float ox, int icon, u32 tint, const Label* title, const Label* sub, const Label* go) {
+    float y = EMPTY_Y(tab), h = go ? EMPTY_BTN_Y + EMPTY_BTN_H + 4 - y : 50 + sub->h;
+    draw_card(12 + ox, y, BOT_W - 24, h, TH_R_CARD);
+    float cx = BOT_W * 0.5f + ox, total = 26 + title->w;
+    draw_circle(cx - total * 0.5f + 10, y + 19, 11, tint);
+    draw_icon(icon, cx - total * 0.5f + 3, y + 12, 14, 0xFFFFFFFFu);
+    label_draw(title, cx - total * 0.5f + 26, y + 19 - title->h * 0.5f, TH_INK);
+    label_draw_center(sub, cx, y + 35, TH_INK_SOFT);
+    if (go) button_draw(60 + ox, EMPTY_BTN_Y, BOT_W - 120, EMPTY_BTN_H, FACE_GREEN, go, NULL, false, 0);
+}
+
+static void draw_skeleton_rows(float top, float ox, int n) {
+    for (int i = 0; i < n; i++) {
+        float y = top + i * ROW_H;
+        draw_chip(8 + ox, y, CARD_W, CARD_H, TH_R_ROW);
+        draw_skeleton(THUMB_X + ox, y + 5, THUMB_W, THUMB_H, 5, g_time);
+        draw_skeleton(TEXT_X + ox, y + 9, 168, 11, 5, g_time + 0.1f);
+        draw_skeleton(TEXT_X + ox, y + 27, 112, 9, 4, g_time + 0.2f);
+    }
 }
 
 static void draw_empty(int tab, float ox, float alpha) {
     List* l = &s_lists[tab];
     float old = draw_alpha();
     draw_set_alpha(old * alpha);
-    float cx = BOT_W * 0.5f + ox, y = tab == TAB_SEARCH ? 112 : 84;
-    bool err = l->error[0] && l->count == 0;
-    bool loading = l->count == 0 && !err && (l->loading || (tab == TAB_SUBS && !l->loaded));
-    bool offline = l->count == 0 && g_server.checked && !g_server.online;
-    if (offline) {
-        draw_circle(cx, y - 6, 22, TH_FILL_3);
-        draw_icon(ui_ic_server_idx, cx - 11, y - 17, 22, TH_CAUTION);
-        label_draw_center(&s_off_title, cx, y + 22, TH_LABEL);
-        for (int i = 0; i < 3; i++) label_draw(&s_off_step[i], 24 + ox, y + 46 + i * 18, i == 2 ? acc() : TH_LABEL_SECONDARY);
-        draw_set_alpha(old);
-        return;
-    }
-    if (l->unpaired && l->count == 0) {
-        draw_circle(cx, y - 6, 22, col_fade(acc_fill(), 0.35f));
-        draw_icon(ui_ic_server_idx, cx - 11, y - 17, 22, acc());
-        label_draw_center(&s_pair_title, cx, y + 22, TH_LABEL);
-        for (int i = 0; i < 3; i++) label_draw(&s_pair_step[i], 24 + ox, y + 46 + i * 18, i == 2 ? acc() : TH_LABEL_SECONDARY);
-        draw_set_alpha(old);
-        return;
-    }
-    if (tab == TAB_SUBS && l->setup && l->count == 0 && !loading) {
-        draw_circle(cx, y - 6, 22, col_fade(acc_fill(), 0.35f));
-        draw_icon(ui_ic_person_idx, cx - 11, y - 17, 22, acc());
-        label_draw_center(&s_guide_title, cx, y + 22, TH_LABEL);
-        label_draw_center(&s_guide_sub, cx, y + 42, TH_LABEL_SECONDARY);
-        draw_glass(20 + ox, y + 64, BOT_W - 40, 30, 15, GLASS_TINTED);
-        label_draw_center(&s_guide_step[0], cx, y + 64 + (30 - s_guide_step[0].h) * 0.5f, TH_ON_ACCENT);
-        label_draw_center(&s_guide_step[1], cx, y + 100, TH_LABEL_TERTIARY);
-        label_draw_center(&s_guide_step[2], cx, y + 116, TH_LABEL_TERTIARY);
-        draw_set_alpha(old);
-        return;
-    }
-    if (loading) {
-        for (int i = 0; i < 2; i++) {
-            float ry = list_top(tab) + i * ROW_H;
-            draw_skeleton(12 + ox, ry + 7, THUMB_W, THUMB_H, TH_RADIUS_SM, g_time);
-            draw_skeleton(118 + ox, ry + 10, 170, 10, 5, g_time + 0.1f);
-            draw_skeleton(118 + ox, ry + 26, 110, 8, 4, g_time + 0.2f);
-        }
-    } else {
-        draw_circle(cx, y, 22, TH_FILL_3);
-        draw_icon(err ? ui_ic_alert_idx : TAB_ICONS[tab], cx - 11, y - 11, 22, err ? TH_CAUTION : TH_LABEL_SECONDARY);
-        label_draw_center(err ? &s_err_title : &s_empty_title[tab], cx, y + 30, TH_LABEL);
-        label_draw_center(err ? &l->err_sub : &s_empty_sub[tab], cx, y + 50, TH_LABEL_SECONDARY);
-        if (err) label_draw_center(&s_pull_hint, cx, y + 82, TH_LABEL_TERTIARY);
-    }
+    bool err = l->error[0] != 0;
+    EmptyAction e = empty_kind(tab);
+    bool loading = !err && e != E_LOOK && (l->loading || (tab == TAB_SUBS && !l->loaded));
+    if (e == E_PAIR) draw_notice(tab, ox, ui_ic_server_idx, TH_INK_WARN, &s_pair_title, &s_pair_sub, &s_pair_go);
+    else if (e == E_LOOK) draw_notice(tab, ox, ui_ic_server_idx, TH_INK_BAD, &s_off_title, &s_off_sub, &s_off_go);
+    else if (loading) draw_skeleton_rows(list_top(tab), ox, 2);
+    else if (e == E_SIGN_IN) draw_notice(tab, ox, ui_ic_person_idx, TH_INK_GOOD, &s_guide_title, &s_guide_sub, &s_guide_go);
+    else if (err) draw_notice(tab, ox, ui_ic_alert_idx, TH_INK_WARN, &s_err_title, &l->err_sub, NULL);
+    else draw_notice(tab, ox, TAB_ICONS[tab], TH_INK_SOFT, &s_empty_title[tab], &s_empty_sub[tab], NULL);
     draw_set_alpha(old);
 }
 
 static void draw_footer(List* l, float y, float ox) {
     float cx = BOT_W * 0.5f + ox;
     if (l->next_page >= 0 || l->loading) {
-        draw_spinner(cx, y + 20, 6, g_time, TH_LABEL_TERTIARY);
+        draw_spinner(cx, y + 20, 7, g_time, TH_LIGHT_SOFT);
         return;
     }
-    float lw = 28;
-    draw_rect(cx - s_end.w * 0.5f - lw - 10, y + 15, lw, 1, TH_SEPARATOR);
-    draw_rect(cx + s_end.w * 0.5f + 10, y + 15, lw, 1, TH_SEPARATOR);
-    label_draw_center(&s_end, cx, y + 7, TH_LABEL_SECONDARY);
-    label_draw_center(&s_end_sub, cx, y + 26, TH_LABEL_TERTIARY);
+    label_draw_light_center(&s_end, cx, y + 3, TH_LIGHT);
+    label_draw_light_center(&s_end_sub, cx, y + 20, TH_LIGHT_SOFT);
 }
+
+// How lit row i is: the highlight moves from card to card, and each turns gold as it arrives.
+static float row_lit(const List* l, int i) { return fmaxf(0.0f, 1.0f - fabsf(l->hl.x / ROW_H - (float)i)); }
 
 static void draw_list(int tab, float ox, float alpha) {
     List* l = &s_lists[tab];
@@ -1079,12 +1107,8 @@ static void draw_list(int tab, float ox, float alpha) {
         return;
     }
     float old = draw_alpha();
-    draw_set_alpha(old * alpha);
     float base = list_top(tab) - l->scroll.pos;
-    float hy = base + l->hl.x;
-    draw_rrect(6 + ox, hy + 2, BOT_W - 12, ROW_H - 4, TH_RADIUS_MD + 2, TH_FILL_SELECTED);
-    draw_rring(6 + ox, hy + 2, BOT_W - 12, ROW_H - 4, TH_RADIUS_MD + 2, 0x1FFFFFFFu, 0x08FFFFFFu);
-    int first = (int)floorf(-base / ROW_H) - 1;
+    int first = (int)floorf(-base / ROW_H);
     if (first < 0) first = 0;
     for (int i = first; i < l->count; i++) {
         float y = base + i * ROW_H;
@@ -1098,30 +1122,31 @@ static void draw_list(int tab, float ox, float alpha) {
         } else {
             draw_set_alpha(old * alpha);
         }
+        float lit = row_lit(l, i);
+        draw_row(8 + ox, y, CARD_W, CARD_H, lit);
         const Thumb* t = &l->thumb[i];
-        float tx = 12 + ox, ty = y + 7;
-        if (t->state == THUMB_READY) draw_image_rounded(thumb_image(t), tx, ty, THUMB_W, THUMB_H, TH_RADIUS_SM, fade_in(t));
-        else draw_skeleton(tx, ty, THUMB_W, THUMB_H, TH_RADIUS_SM, g_time);
+        float tx = THUMB_X + ox, ty = y + (CARD_H - THUMB_H) * 0.5f;
+        if (t->state == THUMB_READY) draw_image_rounded(thumb_image(t), tx, ty, THUMB_W, THUMB_H, 5, fade_in(t));
+        else draw_skeleton(tx, ty, THUMB_W, THUMB_H, 5, g_time);
         const Row* r = &l->rows[i];
         if (tab == TAB_DOWNLOADS && s_dl[i].state != OFF_SAVED) {  // on its way: how far
-            float k = s_dl[i].state == OFF_QUEUED ? 0.0f : fminf(1.0f, fmaxf(0.0f, s_dl[i].progress));
-            draw_rrect(tx, ty, THUMB_W, THUMB_H, TH_RADIUS_SM, 0x66000000u);
-            draw_icon(s_dl[i].state == OFF_FAILED ? ui_ic_alert_idx : ui_ic_download_idx, tx + THUMB_W * 0.5f - 9,
-                      ty + THUMB_H * 0.5f - 12, 18, s_dl[i].state == OFF_FAILED ? TH_CAUTION : TH_MEDIA_LABEL);
-            draw_rect(tx + 4, ty + THUMB_H - 5, THUMB_W - 8, 3, 0x80000000u);
-            draw_rect(tx + 4, ty + THUMB_H - 5, (THUMB_W - 8) * k, 3, acc());
+            bool failed = s_dl[i].state == OFF_FAILED;
+            draw_rrect(tx, ty, THUMB_W, THUMB_H, 5, 0x80000000u);
+            draw_icon(failed ? ui_ic_alert_idx : ui_ic_download_idx, tx + THUMB_W * 0.5f - 10, ty + THUMB_H * 0.5f - 14, 20, failed ? TH_WARN : TH_MEDIA);
+            draw_track(tx + 6, ty + THUMB_H - 10, THUMB_W - 12, 5, s_dl[i].state == OFF_QUEUED ? 0.0f : s_dl[i].progress, acc(), false);
         } else if (r->v.position > 0 && r->v.duration > 0) {  // watched this far
-            float k = fminf(1.0f, (float)r->v.position / r->v.duration);
-            draw_rect(tx + 4, ty + THUMB_H - 5, THUMB_W - 8, 3, 0x80000000u);
-            draw_rect(tx + 4, ty + THUMB_H - 5, (THUMB_W - 8) * k, 3, acc());
+            draw_track(tx + 6, ty + THUMB_H - 9, THUMB_W - 12, 5, (float)r->v.position / r->v.duration, acc(), false);
         }
-        float lx = tx + THUMB_W + 10;
+        bool going = tab == TAB_DOWNLOADS && s_dl[i].state != OFF_SAVED;
+        if (r->labeled && r->length.valid && !going) length_badge(&r->length, tx + THUMB_W - 4, ty + THUMB_H - (r->v.position > 0 ? 13 : 4));
+        float lx = TEXT_X + ox;
         if (r->labeled) {
-            label_draw(&r->title, lx, y + 7, TH_LABEL);
-            label_draw(&r->meta, lx, y + 9 + r->title.h, TH_LABEL_SECONDARY);
+            float th = r->title.h + r->meta.h + 2, top = y + (CARD_H - th) * 0.5f;
+            label_draw(&r->title, lx, top, TH_INK);
+            label_draw(&r->meta, lx, top + r->title.h + 2, TH_INK_SOFT);
         } else {
-            draw_skeleton(lx, y + 10, 170, 10, 5, g_time);
-            draw_skeleton(lx, y + 26, 110, 8, 4, g_time + 0.1f);
+            draw_rrect(lx, y + 12, 160, 10, 5, 0x30503C28u);
+            draw_rrect(lx, y + 30, 100, 8, 4, 0x24503C28u);
         }
     }
     draw_set_alpha(old * alpha);
@@ -1135,9 +1160,9 @@ static void draw_tab_content(int tab, float ox, float alpha) {
     if (tab == TAB_SEARCH) {
         float old = draw_alpha();
         draw_set_alpha(old * alpha);
-        // The field stays put above the results (scroll edge below it).
-        backdrop_part(false, ox, LIST_TOP - 4, BOT_W, SEARCH_H, 1, 1);
-        backdrop_part(false, ox, LIST_TOP + SEARCH_H - 4, BOT_W, 10, 1, 0);
+        // The field stays put above the results.
+        backdrop_part(false, 0, HEADER_H, BOT_W, SEARCH_H - 2, 1, 1);
+        backdrop_part(false, 0, HEADER_H + SEARCH_H - 2, BOT_W, 6, 1, 0);
         draw_search_field(ox);
         draw_set_alpha(old);
     }
@@ -1145,52 +1170,53 @@ static void draw_tab_content(int tab, float ox, float alpha) {
 
 static void draw_header(void) {
     List* l = L;
-    backdrop_part(false, 0, 0, BOT_W, HEADER_H - 8, 1, 1);
-    backdrop_part(false, 0, HEADER_H - 8, BOT_W, 14, 1, 0);
+    backdrop_part(false, 0, 0, BOT_W, HEADER_H - 4, 1, 1);
+    backdrop_part(false, 0, HEADER_H - 4, BOT_W, 8, 1, 0);
+    back_button(s_back_down);
     float p = s_tab_t.x > 1 ? 1 : s_tab_t.x;
     float old = draw_alpha();
-    if (p < 1.0f) {
-        draw_set_alpha(old * (1 - p));
-        label_draw(&s_tab_title[s_tab_prev], 14, 9, TH_LABEL);
+    bool space = s_tab == TAB_DOWNLOADS && s_dl_space.valid && l->count > 0;
+    if (p < 0.5f) {
+        draw_set_alpha(old * (1 - p * 2));
+        header_title(&s_tab_title[s_tab_prev], TH_LIGHT);
+    } else {
+        draw_set_alpha(old * (p * 2 - 1));
+        if (space) {  // the card's space goes under the name
+            float x0 = BACK_X + BACK_W + 8, cx = x0 + (BOT_W - 8 - x0) * 0.5f;
+            label_draw_light_center(&s_tab_title[s_tab], cx, 2, TH_LIGHT);
+            label_draw_light_center(&s_dl_space, cx, 23, TH_LIGHT_SOFT);
+        } else {
+            header_title(&s_tab_title[s_tab], TH_LIGHT);
+        }
     }
-    draw_set_alpha(old * p);
-    label_draw(&s_tab_title[s_tab], 14, 9, TH_LABEL);
     draw_set_alpha(old);
-    if (s_tab == TAB_DOWNLOADS && s_dl_space.valid) {
-        draw_set_alpha(old * p);
-        label_draw_right(&s_dl_space, BOT_W - 14, 15, TH_LABEL_SECONDARY);
-        draw_set_alpha(old);
-    }
     float pull = scroller_overscroll_top(&l->scroll);
     if (l->refreshing && l->loading) {
-        draw_spinner(BOT_W - 22, 20, 6, g_time, TH_LABEL_SECONDARY);
+        draw_spinner(BOT_W - 18, 21, 6, g_time, TH_LIGHT_SOFT);
     } else if (pull > 4) {
         float k = pull / 44.0f;
         draw_set_alpha(old * (k > 1 ? 1 : k));
-        draw_spinner(BOT_W - 22, 20, 6, k * 0.4f, k >= 1 ? acc() : TH_LABEL_SECONDARY);
+        draw_spinner(BOT_W - 18, 21, 6, k * 0.4f, k >= 1 ? acc() : TH_LIGHT_SOFT);
         draw_set_alpha(old);
     }
 }
 
+// The tabs: cream tiles, the one you're in red.
 static void draw_tabbar(void) {
-    backdrop_part(false, 0, TB_Y - 22, BOT_W, 22, 0, 0.92f);
-    backdrop_part(false, 0, TB_Y, BOT_W, BOT_H - TB_Y, 0.92f, 0.92f);
-    draw_glass(TB_X, TB_Y, TB_W, TB_H, TB_H * 0.5f, GLASS_THICK);
-    float tw = TB_W / TAB_N;
-    float speed = fabsf(s_lens.v);
-    float stretch = g_config.reduce_motion ? 0 : fminf(speed / 9.0f, 0.28f);
-    float lw = (tw - 8) * (1 + stretch), lh = (TB_H - 8) * (1 - stretch * 0.35f);
-    float lcx = TB_X + tw * (s_lens.x + 0.5f);
-    float lx = lcx - lw * 0.5f, ly = TB_Y + (TB_H - lh) * 0.5f;
-    draw_rrect_vgrad(lx, ly, lw, lh, lh * 0.5f, 0x2EFFFFFFu, 0x14FFFFFFu);
-    draw_rring(lx, ly, lw, lh, lh * 0.5f, 0x5CFFFFFFu, 0x14FFFFFFu);
+    backdrop_part(false, 0, TB_Y - 12, BOT_W, 12, 0, 1);
+    backdrop_part(false, 0, TB_Y, BOT_W, BOT_H - TB_Y, 1, 1);
     for (int i = 0; i < TAB_N; i++) {
-        float near = 1.0f - fminf(fabsf(s_lens.x - i), 1.0f);
-        u32 c = col_mix(TH_GLASS_LABEL_SECONDARY, acc(), near);
-        float cx = TB_X + tw * (i + 0.5f);
-        float lift = floorf(near * 2.0f + 0.5f);
-        draw_icon(TAB_ICONS[i], cx - 10, TB_Y + 5 - lift, 20, c);
-        label_draw_center(&s_tab_label[i], cx, TB_Y + 27 - (lift > 1 ? 1 : 0), c);
+        float near = 1.0f - fminf(fabsf(s_lens.x - i), 1.0f), x = 8 + i * TB_STEP, old = draw_alpha();
+        float sink = draw_button(x, TB_Y, TB_W, TB_H, FACE_CREAM, false, 0);
+        if (near > 0.01f) {
+            draw_set_alpha(old * near);
+            sink = draw_button(x, TB_Y, TB_W, TB_H, FACE_RED, true, 0);
+            draw_set_alpha(old);
+        }
+        u32 ink = col_mix(TH_INK, 0xFFFFFFFFu, near);
+        sink *= near;
+        draw_icon(TAB_ICONS[i], x + TB_W * 0.5f - 10, TB_Y + 3 + sink, 20, ink);
+        label_draw_center(&s_tab_label[i], x + TB_W * 0.5f, TB_Y + 23 + sink, ink);
     }
 }
 
@@ -1198,63 +1224,50 @@ static void draw_hints_bar(void) {
     List* l = L;
     Hint h[7];
     int n = 0;
-    bool offline = g_server.checked && !g_server.online;
     if (l->count > 0 && s_tab == TAB_DOWNLOADS) {
         if (s_dl[l->sel].state == OFF_SAVED) h[n++] = (Hint){BTN_A, BTN_NONE, "Play"};
         h[n++] = (Hint){BTN_X, BTN_NONE, s_dl[l->sel].state == OFF_SAVED ? "Delete" : "Stop"};
-        h[n++] = (Hint){BTN_Y, BTN_NONE, "Search"};
     } else if (l->count > 0) {
         h[n++] = (Hint){BTN_A, BTN_NONE, "Play"};
         h[n++] = (Hint){BTN_X, BTN_NONE, s_tab == TAB_LATER || s_tab == TAB_HISTORY ? "Remove" : "Watch later"};
-        h[n++] = (Hint){BTN_Y, BTN_NONE, s_tab == TAB_SEARCH ? "New search" : "Search"};
-    } else if (l->unpaired) {
-        h[n++] = (Hint){BTN_A, BTN_NONE, "Pair"};
-    } else if (offline) {
-        h[n++] = (Hint){BTN_A, BTN_NONE, "Check again"};
-    } else if (s_tab == TAB_SUBS && l->setup) {
-        h[n++] = (Hint){BTN_A, BTN_NONE, "Sign in"};
-    } else if (s_tab == TAB_SEARCH) {
-        h[n++] = (Hint){BTN_Y, BTN_NONE, "Search"};
+    } else {
+        static const char* const DOES[] = {NULL, "Enter the code", "Look again", "Get a code", "Search"};
+        const char* what = DOES[empty_kind(s_tab)];
+        if (what) h[n++] = (Hint){BTN_A, BTN_NONE, what};
     }
-    h[n++] = (Hint){BTN_L, BTN_R, "Tabs"};
-    h[n++] = (Hint){BTN_SELECT, BTN_NONE, "Settings"};
-    if (player_mini_active()) h[n++] = (Hint){BTN_START, BTN_NONE, "Now playing"};
+    if (player_mini_active()) h[n++] = (Hint){BTN_START, BTN_NONE, "Playing"};
     else if (update_info()->state == UPD_READY) h[n++] = (Hint){BTN_START, BTN_NONE, "Update"};
+    else if (l->count > 0) h[n++] = (Hint){BTN_Y, BTN_NONE, s_tab == TAB_SEARCH ? "New search" : "Search"};
+    h[n++] = (Hint){BTN_B, BTN_NONE, "Back"};
+    h[n++] = (Hint){BTN_L, BTN_R, "Tabs"};
     hints_draw(h, n, false);
 }
 
-static void draw_top(void) {
-    backdrop_fill(true);
+static void pill(const Label* l, int icon, u32 tint) {
+    float w = l->w + 34;
+    draw_card(8, 8, w, 24, 10);
+    draw_icon(icon, 15, 12, 16, tint);
+    label_draw(l, 34, 8 + (24 - l->h) * 0.5f, TH_INK);
+}
+
+// Nothing to show: the television is on, on an empty channel.
+static void draw_no_picture(void) {
+    draw_rect_vgrad(TV_X, TV_Y, TV_W, TV_H, 0xFF5A5214u, 0xFF2E240Au);
+    draw_shadow(TV_X + 70, TV_Y + 30, TV_W - 140, TV_H - 60, 2.0f, 0x50C8C040u);
     List* l = L;
-    if (l->count == 0 || !s_hero_has[s_hero_slot]) {
-        bool waiting = !l->unpaired && !l->error[0] && !(g_server.checked && !g_server.online);
-        if (waiting && (l->loading || (s_tab == TAB_SUBS && !l->loaded))) {
-            draw_skeleton(HERO_X, HERO_Y, HERO_W, HERO_H, TH_RADIUS_LG, g_time);
-            draw_glass(12, CAP_Y, TOP_W - 24, CAP_H, TH_RADIUS_LG, GLASS_REGULAR);
-            draw_skeleton(24, CAP_Y + 8, 220, 12, 6, g_time);
-            draw_skeleton(24, CAP_Y + 28, 140, 8, 4, g_time + 0.15f);
-        } else {
-            draw_circle(TOP_W * 0.5f, 92, 34, TH_FILL_3);
-            draw_icon(TAB_ICONS[s_tab], TOP_W * 0.5f - 16, 76, 32, TH_LABEL_SECONDARY);
-            label_draw_center(&s_tab_title[s_tab], TOP_W * 0.5f, 138, TH_LABEL);
-        }
-    } else {
-        float f = s_hero_fade.x > 1 ? 1 : (s_hero_fade.x < 0 ? 0 : s_hero_fade.x);
-        if (s_hero_has[s_hero_slot ^ 1] && f < 1.0f) draw_hero_layer(s_hero_slot ^ 1, 1.0f - f);
-        draw_hero_layer(s_hero_slot, s_hero_has[s_hero_slot ^ 1] ? f : 1.0f);
-    }
-    if (update_info()->state == UPD_READY && g_server.online) {
-        float w = s_update_pill.w + 34;
-        draw_glass(10, 8, w, 22, 11, GLASS_THICK);
-        draw_icon(ui_ic_refresh_idx, 16, 11, 16, TH_POSITIVE);
-        label_draw(&s_update_pill, 36, 8 + (22 - s_update_pill.h) * 0.5f, TH_GLASS_LABEL);
-    }
-    if (g_server.checked && !g_server.online) {
-        float w = s_offline.w + 34;
-        draw_glass(10, 8, w, 22, 11, GLASS_THICK);
-        draw_icon(ui_ic_alert_idx, 16, 11, 16, TH_CAUTION);
-        label_draw(&s_offline, 36, 8 + (22 - s_offline.h) * 0.5f, TH_GLASS_LABEL);
-    }
+    bool waiting = l->count == 0 && !l->error[0] && empty_kind(s_tab) == E_NONE && (l->loading || (s_tab == TAB_SUBS && !l->loaded));
+    float cx = TV_X + TV_W * 0.5f, cy = TV_Y + TV_H * 0.5f;
+    if (waiting) draw_spinner(cx, cy, 12, g_time, 0xE0FFFFFFu);
+    else draw_icon(TAB_ICONS[s_tab], cx - 26, cy - 26, 52, 0xE0F4FFE8u);
+}
+
+static void draw_top(void) {
+    List* l = L;
+    bool video = l->count > 0 && s_hero_has[s_hero_slot];
+    backdrop_television(video ? draw_hero_pictures : draw_no_picture);
+    if (video) draw_hero_words();
+    if (is_offline()) pill(&s_offline, ui_ic_alert_idx, TH_INK_BAD);
+    else if (update_info()->state == UPD_READY) pill(&s_update_pill, ui_ic_refresh_idx, TH_INK_GOOD);
     draw_hints_bar();
 }
 
@@ -1263,11 +1276,16 @@ static void draw_bottom(void) {
     float p = s_tab_t.x > 1 ? 1 : (s_tab_t.x < 0 ? 0 : s_tab_t.x);
     int dir = s_tab > s_tab_prev ? 1 : -1;
     float slide = g_config.reduce_motion ? 0 : 24;
-    if (p < 1.0f && s_tab_prev != s_tab) draw_tab_content(s_tab_prev, -dir * slide * p, 1 - p);
-    draw_tab_content(s_tab, dir * slide * (1 - p), s_tab_prev != s_tab ? p : 1.0f);
+    if (p < 0.5f && s_tab_prev != s_tab) draw_tab_content(s_tab_prev, -dir * slide * p, 1 - p * 2);
+    else draw_tab_content(s_tab, dir * slide * (1 - p), s_tab_prev != s_tab ? p * 2 - 1 : 1.0f);
+    List* l = L;
+    if (l->count > 0) {
+        float top = HEADER_H + 4 + (s_tab == TAB_SEARCH ? SEARCH_H : 0);
+        draw_scrollbar(BOT_W - 8, top, TB_Y - 8 - top, TB_Y - 8 - top + l->scroll.max, l->scroll.pos);
+    }
     draw_header();
     draw_tabbar();
-    player_mini_draw_bottom(TB_Y - 46);
+    player_mini_draw_bottom(TB_Y - 45);
 }
 
 // ---- lifecycle ------------------------------------------------------------------------------------
@@ -1283,17 +1301,35 @@ void home_prepare(void) {
         scroller_init(&l->scroll, BOT_H);
         spring_init(&l->hl, 0.0f, TH_SPRING_SNAPPY);
     }
-    s_static_buf = C2D_TextBufNew(2600);
+    s_static_buf = C2D_TextBufNew(3200);
     s_dl_buf = C2D_TextBufNew(96);
     s_query_buf = C2D_TextBufNew(160);
     s_hero_buf[0] = C2D_TextBufNew(256);
     s_hero_buf[1] = C2D_TextBufNew(256);
-    spring_init(&s_lens, 0.0f, TH_SPRING_TRAVEL);
+    spring_init(&s_lens, 0.0f, TH_SPRING_SNAPPY);
     spring_init(&s_tab_t, 1.0f, TH_SPRING_SMOOTH);
     spring_init(&s_hero_fade, 1.0f, TH_SPRING_SMOOTH);
     build_static_labels();
     load_cached_feed();
     load_page(TAB_SUBS, 0, false);
+}
+
+const VideoItem* home_newest(void) { return s_prepared && s_lists[TAB_SUBS].count > 0 ? &s_lists[TAB_SUBS].rows[0].v : NULL; }
+
+static void opened(void) {  // the curtain is open
+    if (s_tab == TAB_SEARCH && !s_query_text[0]) ask_query();
+}
+
+void home_open(int tab) {
+    home_prepare();
+    if (s_tab != tab) {  // straight there: nobody sees the change
+        release_thumbs(&s_lists[s_tab]);
+        s_tab = s_tab_prev = tab;
+        spring_snap(&s_tab_t, 1.0f);
+        spring_snap(&s_lens, (float)tab);
+        enter_tab(tab);
+    }
+    app_curtain(&SCREEN_HOME, opened);
 }
 
 static void enter(void) {

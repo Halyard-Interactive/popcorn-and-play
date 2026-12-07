@@ -26,6 +26,7 @@
 #include "ui/anim.h"
 #include "ui/draw.h"
 #include "ui/hints.h"
+#include "ui/pics.h"
 #include "ui/screens/screens.h"
 #include "ui/tex.h"
 #include "ui/text.h"
@@ -58,6 +59,71 @@ void app_set_screen(const Screen* s) {
 
 const Screen* app_current_screen(void) { return s_screen; }
 
+// ---- the curtain ---------------------------------------------------------------
+
+#define CLOSE 0.30f
+#define SHUT 0.06f
+#define OPEN 0.36f
+
+static struct {
+    bool on, changed;
+    const Screen* to;
+    void (*then)(void);
+    float t;
+} s_curtain;
+
+void app_curtain(const Screen* s, void (*then)(void)) {
+    if (g_config.reduce_motion || !pic_ready(PIC_CURTAIN)) {
+        app_set_screen(s);
+        if (then) then();
+        return;
+    }
+    if (s_curtain.on) return;
+    s_curtain.on = true;
+    s_curtain.changed = false;
+    s_curtain.to = s;
+    s_curtain.then = then;
+    s_curtain.t = 0;
+}
+
+static void curtain_step(float dt) {
+    if (!s_curtain.on) return;
+    s_curtain.t += dt;
+    if (!s_curtain.changed && s_curtain.t >= CLOSE) {
+        s_curtain.changed = true;
+        s_curtain.t = CLOSE;  // opening a screen may take a moment: don't jump past it
+        app_set_screen(s_curtain.to);
+        if (s_prev && s_prev->leave) s_prev->leave();
+        s_prev = NULL;
+        spring_snap(&s_switch, 1.0f);
+    }
+    if (s_curtain.t >= CLOSE + SHUT + OPEN) {
+        s_curtain.on = false;
+        if (s_curtain.then) s_curtain.then();
+    }
+}
+
+// Two halves from the sides, their folds gathering as they open. Drawn over everything.
+static void curtain_draw(bool top) {
+    if (!s_curtain.on) return;
+    float k = s_curtain.t < CLOSE ? s_curtain.t / CLOSE : s_curtain.t < CLOSE + SHUT ? 1.0f : 1.0f - (s_curtain.t - CLOSE - SHUT) / OPEN;
+    k = k * k * (3.0f - 2.0f * k);
+    float w = top ? TOP_W : BOT_W, half = w * 0.5f + 2, cw = half * (0.50f + 0.50f * k), out = -(1.0f - k) * half * 0.62f;
+    draw_rect(0, 0, w, 240, col_fade(0xFF000000u, 0.45f * k));
+    C2D_Image img = pic_image(PIC_CURTAIN, 0);
+    const Tex3DS_SubTexture* st = img.subtex;
+    float mid = (st->top + st->bottom) * 0.5f;
+    for (int side = 0; side < 2; side++) {
+        Tex3DS_SubTexture sub = {(u16)(st->width), 240, side ? st->right : st->left, top ? st->top : mid, side ? st->left : st->right, top ? mid : st->bottom};
+        C2D_Image part = {img.tex, &sub};
+        float x = side ? w - out - cw : out, edge = side ? x : x + cw;
+        u32 sh = col_fade(0xFF000000u, 0.5f);
+        if (side) C2D_DrawRectangle(edge - 12, 0, 0.5f, 12, 240, 0, sh, 0, sh);
+        else C2D_DrawRectangle(edge, 0, 0.5f, 12, 240, sh, 0, sh, 0);
+        draw_image(part, x, 0, cw, 240, 1.0f);
+    }
+}
+
 // ---- toast -------------------------------------------------------------------
 
 static struct {
@@ -76,7 +142,7 @@ void app_toast(const char* msg, int icon, u32 tint) {
     s_toast.tint = tint;
     s_toast.until = g_time + 2.6f;
     C2D_TextBufClear(s_toast.buf);
-    label_make(&s_toast.label, s_toast.buf, F_BODY, msg, 250.0f, 1);
+    label_make(&s_toast.label, s_toast.buf, F_HEAD, msg, 238.0f, 2);
     if (s_toast.show.x < 0.05f) s_toast.show.x = 0.0f;
     spring_set(&s_toast.show, TH_SPRING_BOUNCY);
     spring_to(&s_toast.show, 1.0f);
@@ -94,20 +160,19 @@ static void toast_draw(void) {
     float k = s_toast.show.x;
     if (k < 0.01f || !s_toast.label.valid) return;
     float a = k > 1.0f ? 1.0f : k;
-    float icon_w = s_toast.icon >= 0 ? 22.0f : 0.0f;
-    float w = s_toast.label.w + icon_w + 28.0f, h = 34.0f;
-    float scale = 0.85f + 0.15f * k;  // grows out of itself (materialize)
-    float sw = w * scale, sh = h * scale;
-    float x = (BOT_W - sw) * 0.5f, y = 10.0f - (1.0f - a) * 10.0f;
+    float icon_w = s_toast.icon >= 0 ? 28.0f : 0.0f;
+    float w = s_toast.label.w + icon_w + 26.0f, h = 16.0f + s_toast.label.h;
+    float x = (BOT_W - w) * 0.5f, y = 8.0f - (1.0f - k) * (h + 14.0f);  // drops in from the top edge
     float old = draw_alpha();
     draw_set_alpha(old * a);
-    draw_glass(x, y, sw, sh, sh * 0.5f, GLASS_THICK);
-    float tx = x + 14.0f * scale;
+    draw_card(x, y, w, h, 10);
+    float tx = x + 13;
     if (s_toast.icon >= 0) {
-        draw_icon(s_toast.icon, tx, y + (sh - 18.0f) * 0.5f, 18.0f, s_toast.tint);
+        draw_circle(tx + 10, y + h * 0.5f, 11, s_toast.tint);
+        draw_icon(s_toast.icon, tx + 3, y + h * 0.5f - 7, 14, 0xFFFFFFFFu);
         tx += icon_w;
     }
-    label_draw(&s_toast.label, tx, y + (sh - s_toast.label.h) * 0.5f, TH_GLASS_LABEL);
+    label_draw(&s_toast.label, tx, y + (h - s_toast.label.h) * 0.5f, TH_INK);
     draw_set_alpha(old);
 }
 
@@ -117,7 +182,7 @@ typedef struct {
     bool ok;
     bool via_remote;    // the address that answered
     char remote[136];   // the server's internet address, as it reports it
-    char beacon[200];   // where it writes that address (reported at home)
+    char beacon[200];   // where it writes that address
     char look_up[200];  // asked: the gist to read when neither address answers
     char found[136];    // ...and the new address it gave, if that answered
     bool paired;
@@ -195,7 +260,7 @@ static void health_run(void* arg, NetCtx* net) {
             if (cJSON_IsString(k) && k->valuestring) snprintf(j->info.remote_error, sizeof j->info.remote_error, "%s", k->valuestring);
         } else {
             j->ok = false;
-            snprintf(j->info.error, sizeof j->info.error, "That address isn't a Popcorn & Play server");
+            snprintf(j->info.error, sizeof j->info.error, "That address isn't a Popcorn & Play PC");
         }
         cJSON_Delete(root);
     } else {
@@ -267,9 +332,9 @@ static void health_done(void* arg) {
         if (j->found[0] && strcmp(j->found, g_config.remote) != 0) {  // found again through the gist
             snprintf(g_config.remote, sizeof g_config.remote, "%s", j->found);
             config_save_async();
-            app_toast("Found your PC over the internet", ui_ic_server_idx, TH_POSITIVE);
+            app_toast("Found your PC over the internet", ui_ic_server_idx, TH_INK_GOOD);
         }
-        if (!j->via_remote && j->beacon[0] && strcmp(j->beacon, g_config.beacon) != 0) {
+        if (j->paired && j->beacon[0] && strcmp(j->beacon, g_config.beacon) != 0) {
             snprintf(g_config.beacon, sizeof g_config.beacon, "%s", j->beacon);
             config_save_async();
         }
@@ -282,13 +347,13 @@ static void health_done(void* arg) {
             net_set_remote(g_config.remote);
             config_save_async();
             if (!was_ready && g_config.remote[0])
-                app_toast("Away from home is ready: Popcorn & Play works outside your Wi-Fi", ui_ic_server_idx, TH_POSITIVE);
+                app_toast("Away from home is ready: this works outside your Wi-Fi too", ui_ic_server_idx, TH_INK_GOOD);
         }
         g_server = j->info;
         g_server.online = true;
         if (switched && g_server.checked)
-            app_toast(j->via_remote ? "Connected over the internet" : "Back on home Wi-Fi", ui_ic_server_idx, acc());
-        else if (!was_online && g_server.checked) app_toast("Back online", ui_ic_check_idx, TH_POSITIVE);
+            app_toast(j->via_remote ? "Connected over the internet" : "Back on home Wi-Fi", ui_ic_server_idx, acc_fill());
+        else if (!was_online && g_server.checked) app_toast("Back online", ui_ic_check_idx, TH_INK_GOOD);
         static bool crash_info_sent;
         if (!crash_info_sent) {
             crash_info_sent = true;
@@ -386,7 +451,7 @@ static void meter_draw(void) {
     if (!s_meter.valid) return;
     float w = s_meter.w + 12.0f;
     draw_rrect(TOP_W - w - 4, 4, w, 15, 7, 0x99000000u);
-    label_draw(&s_meter, TOP_W - w + 2, 6, stats_view()->late ? TH_CAUTION : TH_LABEL_SECONDARY);
+    label_draw(&s_meter, TOP_W - w + 2, 6, stats_view()->late ? TH_WARN : TH_LIGHT_SOFT);
 }
 
 // ---- main hooks ----------------------------------------------------------------
@@ -486,7 +551,10 @@ void app_init(void) {
 
 void app_update(const Input* in, float dt) {
     char dl_msg[96];
-    if (offline_take_toast(dl_msg, sizeof dl_msg)) app_toast(dl_msg, ui_ic_download_idx, TH_POSITIVE);
+    if (offline_take_toast(dl_msg, sizeof dl_msg)) app_toast(dl_msg, ui_ic_download_idx, TH_INK_GOOD);
+    curtain_step(dt);
+    static Input none;  // nothing is pressed while the curtain moves
+    if (s_curtain.on) in = &none;
     spring_step(&s_switch, dt);
     if (s_prev && s_switch.x > 0.98f && spring_settled(&s_switch, 0.01f)) {
         if (s_prev->leave) s_prev->leave();
@@ -498,16 +566,16 @@ void app_update(const Input* in, float dt) {
     prof_mark("stats and sync");
     if (s_screen != &SCREEN_PLAYER) player_mini_tick();
     prof_mark("playing on (mini)");
-    update_tick(g_server.online, g_time);
+    update_tick(g_time);
     // Tell the user when an update starts and when it's ready.
     static UpdateState last = UPD_IDLE;
     UpdateState now = update_info()->state;
     if (now != last) {
-        if (now == UPD_DOWNLOADING) app_toast("Downloading an update", ui_ic_refresh_idx, acc());
-        if (now == UPD_READY) app_toast("Update installed. Press START to restart", ui_ic_check_idx, TH_POSITIVE);
+        if (now == UPD_DOWNLOADING && s_screen != &SCREEN_TITLE) app_toast("Getting a new version", ui_ic_refresh_idx, acc_fill());
+        if (now == UPD_READY && s_screen != &SCREEN_TITLE) app_toast("New version ready. START restarts", ui_ic_check_idx, TH_INK_GOOD);
         last = now;
     }
-    if (aptCheckHomePressRejected()) app_toast("Installing an update. HOME works again in a moment", ui_ic_refresh_idx, acc());
+    if (aptCheckHomePressRejected()) app_toast("Installing the new version. HOME works again in a moment", ui_ic_refresh_idx, acc_fill());
     toast_update(dt);
     prof_mark("updates and toasts");
     if (s_screen && s_screen->update) s_screen->update(in, dt);
@@ -545,11 +613,13 @@ void app_prerender(void) {
 void app_draw_top(void) {
     draw_both(true);
     if (s_screen != &SCREEN_PLAYER) player_mini_draw_top();
+    curtain_draw(true);
     meter_draw();
 }
 
 void app_draw_bottom(void) {
     draw_both(false);
+    curtain_draw(false);
     toast_draw();
 }
 

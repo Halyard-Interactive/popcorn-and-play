@@ -6,22 +6,21 @@
   .\tools\build.ps1 cia        # popcornplay.cia as well; installed apps pick it up as an update
   .\tools\build.ps1 clean
 #>
-param([string]$Target = "all", [switch]$NoBeacon)
+param([string]$Target = "all", [switch]$NoBeacon, [string]$UpdateTest = "")
 $ErrorActionPreference = "Stop"
 
 $root = Split-Path -Parent $PSScriptRoot
 $bash = "C:\devkitPro\msys2\usr\bin\bash.exe"
 if (-not (Test-Path $bash)) { throw "devkitPro not found at C:\devkitPro. Install it first (see README)." }
 
-# Generated assets: theme from Refract tokens, atlas, fonts, icon/banner/sound.
+# Generated assets: atlas, fonts, sounds, icon and banner, the app's pictures.
 $py = "popcornplay-venv", "ctrtube-venv" | ForEach-Object { "$env:LOCALAPPDATA\$_\Scripts\python.exe" } | Where-Object { Test-Path $_ } | Select-Object -First 1
 if (-not $py) { $py = "python" }
 if ($Target -ne "clean") {
-  & $py "$root\tools\gen_theme.py"
   & $py "$root\tools\make_atlas.py"
   & $py "$root\tools\make_font.py"
   & $py "$root\tools\import_sounds.py" | Out-Null
-  & $py "$root\tools\brand\make_brand.py" softtube
+  & $py "$root\tools\brand\make_brand.py"
 }
 
 # Build number: the build time as yyMMddHHmm (grows with every build; fits 32 bits).
@@ -36,12 +35,13 @@ $makerom = ((Get-ChildItem "$root\tools\bin\makerom" -Recurse -Filter makerom.ex
 $banner = ((Get-ChildItem "$root\tools\bin\bannertool" -Recurse -Filter bannertool.exe -ErrorAction SilentlyContinue | Select-Object -First 1).FullName) -replace '\\', '/'
 $extra = " APP_BUILD=$build"
 # Where the 3DS looks up this PC's internet address when it's away from home (server/popcornplay/beacon.py).
-# Kept outside the repo; builds for sharing leave it out with -NoBeacon.
+# Kept outside the repo; builds for sharing leave it out with -NoBeacon (tools/release.ps1 does).
 $beaconFile = Join-Path $env:USERPROFILE ".config\softtube\beacon_url.txt"
 if (-not $NoBeacon -and (Test-Path $beaconFile)) {
   $beacon = (Get-Content $beaconFile -Raw).Trim()
   if ($beacon -match '^https://gist\.githubusercontent\.com/[\w.-]+/[0-9a-f]+/raw/softtube\.json$') { $extra += " BEACON_URL='$beacon'" }
 }
+if ($UpdateTest) { $extra += " UPDATE_TEST='$UpdateTest'" }
 if ($makerom) { $extra += " MAKEROM='$makerom'" }
 if ($banner) { $extra += " BANNERTOOL='$banner'" }
 

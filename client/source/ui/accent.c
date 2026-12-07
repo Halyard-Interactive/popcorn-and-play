@@ -1,59 +1,59 @@
 #include "accent.h"
 
+#include <stdbool.h>
+
 #include "theme.h"
 
-// Spectrum hues carry white glyphs (Refract `on-hue`); the lighter text tint
-// is the hue mixed towards white so it reads on the dark content layer.
-#define LIGHTEN(c) LIGHTEN_((c))
 #define CH(c, s) (((c) >> (s)) & 0xFFu)
 #define MIXW(v) ((v) + ((255u - (v)) * 45u) / 100u)
-#define LIGHTEN_(c) (MIXW(CH(c, 0)) | MIXW(CH(c, 8)) << 8 | MIXW(CH(c, 16)) << 16 | 0xFF000000u)
-#define GLASS(c) (((c) & 0x00FFFFFFu) | 0xF0000000u)
+#define LIGHTEN(c) (MIXW(CH(c, 0)) | MIXW(CH(c, 8)) << 8 | MIXW(CH(c, 16)) << 16 | 0xFF000000u)
 // Packed like C2D_Color32(r, g, b, 255).
 #define RGB(r, g, b) (0xFF000000u | (u32)(b) << 16 | (u32)(g) << 8 | (u32)(r))
+#define COLOUR(name, fill) {name, fill, LIGHTEN(fill)}
 
 uint32_t g_th_bg = TH_BG_DEFAULT, g_th_bg_raised = TH_BG_RAISED_DEFAULT;
 
-// Saved by index: new colours go at the end.
+// Saved by index (and the server's dashboard knows this order): new colours go at the end.
 const AccentDef ACCENTS[] = {
-    {"Blue", TH_ACCENT, TH_ACCENT_FILL, TH_ACCENT_GLASS},
-    {"Teal", LIGHTEN(TH_HUE_TEAL), TH_HUE_TEAL, GLASS(TH_HUE_TEAL)},
-    {"Green", LIGHTEN(TH_HUE_GREEN), TH_HUE_GREEN, GLASS(TH_HUE_GREEN)},
-    {"Violet", LIGHTEN(TH_HUE_VIOLET), TH_HUE_VIOLET, GLASS(TH_HUE_VIOLET)},
-    {"Rose", LIGHTEN(TH_HUE_ROSE), TH_HUE_ROSE, GLASS(TH_HUE_ROSE)},
-    {"Coral", LIGHTEN(TH_HUE_CORAL), TH_HUE_CORAL, GLASS(TH_HUE_CORAL)},
-    {"Amber", LIGHTEN(TH_HUE_AMBER), TH_HUE_AMBER, GLASS(TH_HUE_AMBER)},
-    {"Sky", LIGHTEN(TH_HUE_SKY), TH_HUE_SKY, GLASS(TH_HUE_SKY)},
-    {"Indigo", LIGHTEN(TH_HUE_INDIGO), TH_HUE_INDIGO, GLASS(TH_HUE_INDIGO)},
-    {"Graphite", RGB(0xD8, 0xDB, 0xE2), RGB(0x5A, 0x5E, 0x6A), GLASS(RGB(0x5A, 0x5E, 0x6A))},
+    {"Gold", RGB(0xF8, 0xB6, 0x36), RGB(0xFF, 0xC4, 0x28)},
+    COLOUR("Teal", RGB(0x1C, 0xA8, 0x9E)),
+    COLOUR("Green", RGB(0x46, 0xA8, 0x3C)),
+    COLOUR("Violet", RGB(0x8E, 0x5C, 0xD8)),
+    COLOUR("Rose", RGB(0xE0, 0x4E, 0x8A)),
+    COLOUR("Coral", RGB(0xF0, 0x70, 0x4A)),
+    COLOUR("Amber", RGB(0xE8, 0x8A, 0x1E)),
+    COLOUR("Sky", RGB(0x3C, 0x9C, 0xE0)),
+    COLOUR("Indigo", RGB(0x5A, 0x6E, 0xE0)),
+    COLOUR("Graphite", RGB(0x8A, 0x90, 0x9C)),
+    COLOUR("Blue", RGB(0x2E, 0x78, 0xE8)),
 };
 const int ACCENT_COUNT = sizeof ACCENTS / sizeof ACCENTS[0];
 
-#define THEME(name, blurb, accent, fill, bg, raised) {name, blurb, accent, fill, GLASS(fill), bg, raised}
+#define THEME(name, blurb, accent, fill, bg, raised) {name, blurb, accent, fill, bg, raised}
 
 const ThemeDef THEMES[] = {
-    {"None", "Your accent colour on Refract's dark background.", 0, 0, 0, TH_BG_DEFAULT, TH_BG_RAISED_DEFAULT},
-    THEME("Red Cap", "Red and blue, like a certain plumber's overalls.", RGB(0xFF, 0x7A, 0x6E), RGB(0xE5, 0x25, 0x21),
+    {"Living room", "A walnut table, string lights and your own highlight colour.", 0, 0, TH_BG_DEFAULT, TH_BG_RAISED_DEFAULT},
+    THEME("Red Cap", "Blue denim with a red glow.", RGB(0xFF, 0x7A, 0x6E), RGB(0xE5, 0x25, 0x21),
           RGB(0x0A, 0x0E, 0x1F), RGB(0x16, 0x1D, 0x38)),
-    THEME("Forest Hero", "Tunic green and a golden triangle.", RGB(0xE9, 0xC4, 0x6A), RGB(0x2E, 0x9E, 0x4A),
+    THEME("Forest Hero", "Gold light falling through leaves.", RGB(0xE9, 0xC4, 0x6A), RGB(0x2E, 0x9E, 0x4A),
           RGB(0x0A, 0x12, 0x0C), RGB(0x16, 0x22, 0x1A)),
-    THEME("Capture", "Red and white, thrown at small monsters.", RGB(0xFF, 0x86, 0x6C), RGB(0xE3, 0x35, 0x0D),
+    THEME("Capture", "Deep red with a band of light.", RGB(0xFF, 0x86, 0x6C), RGB(0xE3, 0x35, 0x0D),
           RGB(0x12, 0x10, 0x12), RGB(0x24, 0x1B, 0x1D)),
-    THEME("Puffball", "Round, pink and always hungry.", RGB(0xFF, 0xA3, 0xCF), RGB(0xE8, 0x55, 0x9A),
+    THEME("Puffball", "Pink bubbles floating up.", RGB(0xFF, 0xA3, 0xCF), RGB(0xE8, 0x55, 0x9A),
           RGB(0x15, 0x0B, 0x13), RGB(0x28, 0x16, 0x22)),
-    THEME("Bounty Hunter", "Power-suit orange behind a green visor.", RGB(0x86, 0xF2, 0x86), RGB(0xE8, 0x74, 0x1E),
+    THEME("Bounty Hunter", "A green visor with a slow scan line.", RGB(0x86, 0xF2, 0x86), RGB(0xE8, 0x74, 0x1E),
           RGB(0x0C, 0x0F, 0x0A), RGB(0x1A, 0x21, 0x16)),
-    THEME("Turf Ink", "Neon ink, splattered everywhere.", RGB(0xD2, 0xFF, 0x4A), RGB(0x8A, 0x3F, 0xFF),
+    THEME("Turf Ink", "Splashes of neon ink.", RGB(0xD2, 0xFF, 0x4A), RGB(0x8A, 0x3F, 0xFF),
           RGB(0x0D, 0x0A, 0x14), RGB(0x1B, 0x15, 0x28)),
-    THEME("Island", "Slow island days: leaves, sand and sea.", RGB(0xF2, 0xE2, 0xA0), RGB(0x4C, 0xAF, 0x6A),
+    THEME("Island", "Sea, sand and slow waves.", RGB(0xF2, 0xE2, 0xA0), RGB(0x4C, 0xAF, 0x6A),
           RGB(0x0D, 0x13, 0x12), RGB(0x1A, 0x24, 0x21)),
-    THEME("Dot Matrix", "Four shades of green on a pocket screen.", RGB(0xC4, 0xDA, 0x5A), RGB(0x8B, 0xAC, 0x0F),
+    THEME("Dot Matrix", "The green grid of an old pocket screen.", RGB(0xC4, 0xDA, 0x5A), RGB(0x8B, 0xAC, 0x0F),
           RGB(0x0F, 0x26, 0x0F), RGB(0x1E, 0x3C, 0x1E)),
-    THEME("Red Visor", "Red on black, as seen through a visor.", RGB(0xFF, 0x5C, 0x5C), RGB(0xD5, 0x00, 0x00),
+    THEME("Red Visor", "A red grid rolling to the horizon.", RGB(0xFF, 0x5C, 0x5C), RGB(0xD5, 0x00, 0x00),
           RGB(0x00, 0x00, 0x00), RGB(0x1A, 0x03, 0x03)),
-    THEME("Starfighter", "Deep space blue and silver wings.", RGB(0x9C, 0xC9, 0xFF), RGB(0x2F, 0x7B, 0xE5),
+    THEME("Starfighter", "Stars drifting past.", RGB(0x9C, 0xC9, 0xFF), RGB(0x2F, 0x7B, 0xE5),
           RGB(0x07, 0x0A, 0x14), RGB(0x12, 0x1B, 0x30)),
-    THEME("Retro Red", "The red and cream of a family computer.", RGB(0xEA, 0xD8, 0xB5), RGB(0xB7, 0x1C, 0x2C),
+    THEME("Retro Red", "Red and cream stripes with faint TV lines.", RGB(0xEA, 0xD8, 0xB5), RGB(0xB7, 0x1C, 0x2C),
           RGB(0x15, 0x11, 0x0E), RGB(0x27, 0x20, 0x1A)),
 };
 const int THEME_COUNT = sizeof THEMES / sizeof THEMES[0];
@@ -72,4 +72,14 @@ void theme_set(int index) {
 int theme_index(void) { return s_theme; }
 u32 acc(void) { return s_theme ? THEMES[s_theme].accent : ACCENTS[s_index].accent; }
 u32 acc_fill(void) { return s_theme ? THEMES[s_theme].fill : ACCENTS[s_index].fill; }
-u32 acc_glass(void) { return s_theme ? THEMES[s_theme].glass : ACCENTS[s_index].glass; }
+
+// Gold is drawn as the sister apps draw it. The other colours get the same steps from their own hue.
+static u32 mix(u32 a, u32 b, unsigned t) {  // t of 100: how much b
+    u32 out = 0xFF000000u;
+    for (int s = 0; s < 24; s += 8) out |= ((CH(a, s) * (100u - t) + CH(b, s) * t) / 100u) << s;
+    return out;
+}
+static bool gold(void) { return s_theme == 0 && s_index == 0; }
+u32 lit_top(void) { return gold() ? RGB(0xFF, 0xE6, 0x8A) : mix(acc_fill(), 0xFFFFFFFFu, 72); }
+u32 lit_bottom(void) { return gold() ? RGB(0xF8, 0xB6, 0x36) : mix(acc_fill(), 0xFFFFFFFFu, 42); }
+u32 lit_edge(void) { return gold() ? RGB(0xCE, 0x8A, 0x18) : mix(acc_fill(), 0xFF000000u, 18); }

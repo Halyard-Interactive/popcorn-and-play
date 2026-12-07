@@ -1,4 +1,4 @@
-"""Build the 3DS fonts: Host Grotesk (Refract's face) as .bcfnt, our own way.
+"""Build the 3DS fonts: Fredoka, the typeface Popcorn & Play shares with its sister apps, as .bcfnt.
 
 devkitPro's mkbcfnt hints glyphs hard onto the pixel grid and stores 16 grey
 levels, which looks blocky at 12 px on the 3DS's ~96 ppi screens. Here every
@@ -27,24 +27,22 @@ from fontTools.varLib import instancer
 from PIL import Image, ImageDraw, ImageFont
 
 ROOT = Path(__file__).resolve().parent.parent
-SRC = ROOT / "design" / "refract" / "fonts" / "HostGrotesk-Variable.woff2"
+SRC = ROOT / "design" / "fredoka" / "Fredoka-Variable.ttf"
 OUT = ROOT / "client" / "romfs" / "font"
 
 SS = 4  # supersampling factor
 GPU_A8 = 8
 GAMMA = 0.85  # < 1 thickens light-on-dark text slightly, as screens perceive it thinner
 
-# name: (weight, size px, line height / size, tracking em). Tracking follows
-# Refract's type scale (titles tighter); small sizes are pulled in a little
-# more because unhinted advances round up as often as down.
-# Keep in sync with text.h (FontId).
+# name: (weight, size px, line height / size, tracking em). Keep in sync with text.h (FontId).
 STYLES = {
-    "large": (700, 18.5, 1.25, -0.022),  # screen titles
-    "title": (700, 15.0, 1.25, -0.012),  # hero title on the top screen
-    "head": (600, 12.5, 1.32, -0.010),  # card titles
-    "body": (400, 12.0, 1.40, -0.008),  # body text
-    "meta": (500, 11.0, 1.30, -0.010),  # channel, age, views
-    "small": (600, 9.5, 1.30, -0.004),  # tab labels, badges
+    "huge": (600, 24.0, 1.20, 0.0),  # the main button, a setting's name on the top screen
+    "large": (600, 19.0, 1.22, 0.0),  # screen titles, buttons
+    "title": (600, 16.5, 1.22, 0.0),  # the highlighted video's title, rows, smaller buttons
+    "head": (600, 14.0, 1.20, 0.0),  # video titles in lists
+    "body": (500, 15.0, 1.28, 0.0),  # explanations
+    "meta": (500, 13.0, 1.23, 0.0),  # channel, age, views
+    "small": (600, 12.0, 1.25, 0.0),  # tabs, the button line
 }
 
 
@@ -67,7 +65,7 @@ def tile(pixels: np.ndarray) -> bytes:
 
 
 def instance_font(weight: int) -> bytes:
-    font = instancer.instantiateVariableFont(TTFont(SRC), {"wght": weight})
+    font = instancer.instantiateVariableFont(TTFont(SRC), {"wght": weight, "wdth": 100})
     font.flavor = None
     buf = io.BytesIO()
     font.save(buf)

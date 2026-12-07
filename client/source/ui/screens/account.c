@@ -17,6 +17,7 @@
 #include "../draw.h"
 #include "../backdrop.h"
 #include "../hints.h"
+#include "../menu.h"
 #include "../tex.h"
 #include "../text.h"
 #include "screens.h"
@@ -24,8 +25,8 @@
 
 typedef enum { A_LOADING, A_WAITING, A_SIGNED_IN, A_SIGNED_OUT, A_ERROR } AState;
 
-#define BTN_Y 186.0f
-#define BTN_H 38.0f
+#define BTN_Y 188.0f
+#define BTN_H 44.0f
 
 static const Screen* s_back;
 static AState s_state;
@@ -38,8 +39,8 @@ static bool s_known_in;       // Settings already knew we're signed in: show tha
 static float s_confirm_until;  // sign out asks twice
 static int s_press = -1;
 static C2D_TextBuf s_buf, s_dyn;
-static Label s_title, s_step[3], s_codel, s_status, s_url, s_header, s_back_l;
-static Label s_namel, s_handlel, s_initial, s_badge, s_sync_title, s_sync[4], s_btn_switch, s_btn_out;
+static Label s_title, s_num[3], s_step[3], s_codel, s_status, s_header, s_go;
+static Label s_namel, s_handlel, s_initial, s_badge, s_sync[4], s_btn_switch, s_btn_out;
 static Spring s_pop, s_show;
 static Thumb s_avatar;
 static unsigned s_avatar_gen;
@@ -99,14 +100,14 @@ static void acc_done(void* arg) {
         if (before == A_WAITING) {
             sfx_play(SFX_ON);
             spring_kick(&s_pop, 8.0f);
-            app_toast("Signed in to YouTube", ui_ic_check_idx, TH_POSITIVE);
+            app_toast("Signed in to YouTube", ui_ic_check_idx, TH_INK_GOOD);
         }
     } else if (strcmp(j->state, "waiting") == 0) {
         s_state = A_WAITING;
         snprintf(s_code, sizeof s_code, "%s", j->code);
         s_expires = j->expires;
     } else {
-        if (before == A_SIGNED_IN) app_toast("Signed out of YouTube", ui_ic_person_idx, acc());
+        if (before == A_SIGNED_IN) app_toast("Signed out of YouTube", ui_ic_person_idx, acc_fill());
         s_avatar_gen++;
         thumb_release(&s_avatar);
         s_state = A_SIGNED_OUT;
@@ -148,18 +149,18 @@ static void relabel(void) {
     char t[200];
     switch (s_state) {
         case A_LOADING: snprintf(t, sizeof t, "Asking YouTube for a code"); break;
-        case A_WAITING: snprintf(t, sizeof t, "Waiting for you to approve. The code works for %d min.", (s_expires + 59) / 60); break;
+        case A_WAITING: snprintf(t, sizeof t, "Waiting for you to enter it. The code works for %d more minutes.", (s_expires + 59) / 60); break;
         case A_SIGNED_IN: snprintf(t, sizeof t, "Signed in"); break;
         case A_SIGNED_OUT: snprintf(t, sizeof t, "%s", s_error[0] ? s_error : "Not signed in."); break;
         default: snprintf(t, sizeof t, "%s", s_error[0] ? s_error : "Something went wrong."); break;
     }
-    label_make(&s_status, s_dyn, F_BODY, t, 300, 3);
-    label_make(&s_codel, s_dyn, F_LARGE, s_state == A_WAITING ? s_code : "", 340, 1);
-    label_make(&s_namel, s_dyn, F_LARGE, s_name[0] ? s_name : "Your account", 340, 1);
+    label_make(&s_status, s_dyn, F_BODY, t, 262, 4);
+    label_make(&s_codel, s_dyn, F_HUGE, s_state == A_WAITING ? s_code : "", 340, 1);
+    label_make(&s_namel, s_dyn, F_HUGE, s_name[0] ? s_name : "Your account", 330, 1);
     if (!s_handle[0] || !label_make(&s_handlel, s_dyn, F_BODY, s_handle, 340, 1)) s_handlel.valid = false;
     char ini[8];
     initial_of(s_name[0] ? s_name : s_handle, ini, sizeof ini);
-    label_make(&s_initial, s_dyn, F_LARGE, ini, 60, 1);
+    label_make(&s_initial, s_dyn, F_HUGE, ini, 60, 1);
 }
 
 void account_screen_open(const Screen* back) {
@@ -174,21 +175,22 @@ static void enter(void) {
         spring_init(&s_pop, 0, TH_SPRING_BOUNCY);
     }
     C2D_TextBufClear(s_buf);
-    label_make(&s_title, s_buf, F_TITLE, "Sign in to YouTube", 352, 1);
-    label_make(&s_step[0], s_buf, F_BODY, "1  On your phone or computer, open", 340, 1);
-    label_make(&s_url, s_buf, F_HEAD, "google.com/device", 340, 1);
-    label_make(&s_step[1], s_buf, F_BODY, "2  Enter this code", 340, 1);
-    label_make(&s_step[2], s_buf, F_BODY, "3  Pick your account and allow access", 340, 1);
+    label_make(&s_title, s_buf, F_LARGE, "Sign in to YouTube", 330, 1);
+    static const char* const STEPS[3] = {"On a phone or PC, open google.com/device", "Enter this code", "Pick your account and allow access"};
+    for (int i = 0; i < 3; i++) {
+        char n[4] = {(char)('1' + i), 0};
+        label_make(&s_num[i], s_buf, F_HEAD, n, 20, 1);
+        label_make(&s_step[i], s_buf, F_BODY, STEPS[i], 312, 1);
+    }
     label_make(&s_header, s_buf, F_LARGE, "Account", 200, 1);
-    label_make(&s_back_l, s_buf, F_SMALL, "Back", 60, 1);
-    label_make(&s_badge, s_buf, F_SMALL, "YouTube account", 140, 1);
-    label_make(&s_sync_title, s_buf, F_SMALL, "FROM YOUR ACCOUNT", 200, 1);
-    label_make(&s_sync[0], s_buf, F_BODY, "Subscriptions feed", 230, 1);
-    label_make(&s_sync[1], s_buf, F_BODY, "History, both ways", 230, 1);
-    label_make(&s_sync[2], s_buf, F_BODY, "Watch Later", 230, 1);
-    label_make(&s_sync[3], s_buf, F_BODY, "Likes and subscribe buttons", 230, 1);
-    label_make(&s_btn_switch, s_buf, F_BODY, "Switch account", 120, 1);
-    label_make(&s_btn_out, s_buf, F_BODY, "Sign out", 120, 1);
+    label_make(&s_go, s_buf, F_LARGE, "Get a code", 200, 1);
+    label_make(&s_badge, s_buf, F_HEAD, "Signed in to YouTube", 200, 1);
+    label_make(&s_sync[0], s_buf, F_TITLE, "Your channels' new videos", 230, 1);
+    label_make(&s_sync[1], s_buf, F_TITLE, "History, both ways", 230, 1);
+    label_make(&s_sync[2], s_buf, F_TITLE, "Watch Later", 230, 1);
+    label_make(&s_sync[3], s_buf, F_TITLE, "Likes and subscribing", 230, 1);
+    label_make(&s_btn_switch, s_buf, F_TITLE, "Switch", 130, 1);
+    label_make(&s_btn_out, s_buf, F_TITLE, "Sign out", 130, 1);
     s_state = s_known_in ? A_SIGNED_IN : A_LOADING;
     s_error[0] = 0;
     s_confirm_until = 0;
@@ -207,7 +209,7 @@ static void sign_out(void) {
     if (g_time > s_confirm_until) {
         s_confirm_until = g_time + 3.0f;
         sfx_play(SFX_TICK);
-        app_toast("Press A again to sign out", ui_ic_alert_idx, TH_CAUTION);
+        app_toast("Press again to sign out", ui_ic_alert_idx, TH_INK_WARN);
         return;
     }
     s_confirm_until = 0;
@@ -227,15 +229,22 @@ static void switch_account(void) {
     s_first = true;
 }
 
+static void get_code(void) {
+    sfx_play(SFX_SELECT);
+    s_state = A_LOADING;
+    relabel();
+    request("/account/signin", true);
+}
+
 static bool in_rect(float x, float y, float rx, float ry, float rw, float rh) {
     return x >= rx && x < rx + rw && y >= ry && y < ry + rh;
 }
 
 static int control_at(float x, float y) {
-    if (in_rect(x, y, BOT_W - 90, 0, 90, 40)) return 0;  // back
-    if (s_state != A_SIGNED_IN) return -1;
-    if (in_rect(x, y, 12, BTN_Y, 144, BTN_H)) return 1;   // switch
-    if (in_rect(x, y, 164, BTN_Y, 144, BTN_H)) return 2;  // sign out
+    if (in_rect(x, y, 0, 0, BACK_X + BACK_W + 4, BACK_Y + BACK_H + 4)) return 0;  // back
+    if (s_state != A_SIGNED_IN) return s_state != A_WAITING && s_state != A_LOADING && in_rect(x, y, 12, BTN_Y, 296, BTN_H) ? 3 : -1;
+    if (in_rect(x, y, 12, BTN_Y, 145, BTN_H)) return 1;   // switch
+    if (in_rect(x, y, 163, BTN_Y, 145, BTN_H)) return 2;  // sign out
     return -1;
 }
 
@@ -262,6 +271,7 @@ static void update(const Input* in, float dt) {
             }
             if (c == 1) switch_account();
             if (c == 2) sign_out();
+            if (c == 3) get_code();
         }
         s_press = -1;
     }
@@ -269,10 +279,7 @@ static void update(const Input* in, float dt) {
         if (s_state == A_SIGNED_IN) {
             sign_out();
         } else if (s_state != A_WAITING) {
-            sfx_play(SFX_SELECT);
-            s_state = A_LOADING;
-            relabel();
-            request("/account/signin", true);
+            get_code();
         }
     }
     if ((in->down & KEY_X) && s_state == A_SIGNED_IN) switch_account();
@@ -303,91 +310,73 @@ static void draw_hints_bar(void) {
     }
 }
 
-static void draw_profile_top(void) {
-    float t = s_show.x > 1 ? 1 : s_show.x;
-    float cx = TOP_W * 0.5f, cy = 74 + (1 - t) * 6;
-    float k = 1.0f + s_pop.x * 0.02f, r = 34 * k;
-    // The avatar: the name's first letter on an accent disc with a glass rim.
-    draw_shadow(cx - r, cy - r + 6, 2 * r, 2 * r, 0.8f, 0x80000000u);
-    draw_rrect_vgrad(cx - r, cy - r, 2 * r, 2 * r, r, acc(), acc_fill());
-    draw_rring(cx - r, cy - r, 2 * r, 2 * r, r, 0x99FFFFFFu, 0x1AFFFFFFu);
-    if (s_avatar.state == THUMB_READY) {
-        float a = fminf(1.0f, (g_time - s_avatar.shown_at) / 0.25f);
-        draw_image_rounded(thumb_image(&s_avatar), cx - r, cy - r, 2 * r, 2 * r, r > 40 ? 40 : r, a);
-        if (a < 1.0f) label_draw_center(&s_initial, cx, cy - s_initial.h * 0.5f, col_fade(TH_ON_ACCENT, 1 - a));
-    } else {
-        label_draw_center(&s_initial, cx, cy - s_initial.h * 0.5f, TH_ON_ACCENT);
+static void draw_profile(void) {
+    float cx = TOP_W * 0.5f, cy = 70, r = 38 * (1.0f + s_pop.x * 0.02f);
+    draw_shadow(cx - r, cy - r + 4, 2 * r, 2 * r, 0.5f, 0x60000000u);
+    draw_circle(cx, cy, r + 3, 0xFFFFFFFFu);
+    draw_rrect_vgrad(cx - r, cy - r, 2 * r, 2 * r, r, lit_top(), lit_bottom());
+    float a = s_avatar.state == THUMB_READY ? fminf(1.0f, (g_time - s_avatar.shown_at) / 0.25f) : 0.0f;
+    if (a < 1.0f) label_draw_center(&s_initial, cx, cy - s_initial.h * 0.5f, TH_INK);
+    if (a > 0.0f) draw_image_rounded(thumb_image(&s_avatar), cx - r, cy - r, 2 * r, 2 * r, r, a);
+    label_draw_center(&s_namel, cx, 116, TH_INK);
+    if (s_handlel.valid) label_draw_center(&s_handlel, cx, 144, TH_INK_SOFT);
+    float w = s_badge.w + 26, x = cx - w * 0.5f;
+    draw_circle(x + 9, 184, 10, TH_INK_GOOD);
+    draw_icon(ui_ic_check_idx, x + 2, 177, 14, 0xFFFFFFFFu);
+    label_draw(&s_badge, x + 26, 184 - s_badge.h * 0.5f, TH_INK_GOOD);
+}
+
+static void draw_steps(void) {
+    label_draw(&s_title, 30, 19, TH_INK);
+    draw_rect(30, 47, TOP_W - 60, 1, TH_INK_LINE);
+    static const float Y[3] = {58, 88, 178};
+    for (int i = 0; i < 3; i++) {
+        draw_circle(41, Y[i] + 10, 11, lit_bottom());
+        label_draw_center(&s_num[i], 41, Y[i] + 10 - s_num[i].h * 0.5f, TH_INK);
+        label_draw(&s_step[i], 60, Y[i] + 10 - s_step[i].h * 0.5f, TH_INK);
     }
-    label_draw_center(&s_namel, cx, cy + r + 10, TH_LABEL);
-    float y = cy + r + 12 + s_namel.h;
-    if (s_handlel.valid) {
-        label_draw_center(&s_handlel, cx, y, TH_LABEL_SECONDARY);
-        y += s_handlel.h + 8;
-    } else {
-        y += 6;
-    }
-    float bw = s_badge.w + 34;
-    draw_rrect(cx - bw * 0.5f, y, bw, 20, 10, TH_POSITIVE_FILL);
-    draw_icon(ui_ic_check_idx, cx - bw * 0.5f + 8, y + 2, 16, TH_ON_POSITIVE);
-    label_draw(&s_badge, cx - bw * 0.5f + 27, y + (20 - s_badge.h) * 0.5f, TH_ON_POSITIVE);
+    draw_rrect(60, 114, TOP_W - 90, 52, 10, 0xFFCCE0ECu);
+    draw_rring(60, 114, TOP_W - 90, 52, 10, 0xFFA4BED0u, 0xFFFFFFFFu);
+    float cx = 60 + (TOP_W - 90) * 0.5f;
+    if (s_state == A_WAITING) label_draw_center(&s_codel, cx, 140 - s_codel.h * 0.5f, TH_INK);
+    else if (s_state == A_LOADING) draw_spinner(cx, 140, 9, g_time, TH_INK_SOFT);
 }
 
 static void draw_top(void) {
     backdrop_fill(true);
-    draw_shadow(-60, -70, 260, 180, 2.5f, col_fade(acc_fill(), 0.35f));
-    if (s_state == A_SIGNED_IN) {
-        draw_profile_top();
-        draw_hints_bar();
-        return;
-    }
-    label_draw(&s_title, 20, 16, TH_LABEL);
-    label_draw(&s_step[0], 24, 50, TH_LABEL_SECONDARY);
-    label_draw(&s_url, 44, 70, acc());
-    label_draw(&s_step[1], 24, 98, TH_LABEL_SECONDARY);
-    draw_glass(24, 118, TOP_W - 48, 50, TH_RADIUS_LG, GLASS_THICK);
-    if (s_state == A_WAITING) label_draw_center(&s_codel, TOP_W * 0.5f, 118 + (50 - s_codel.h) * 0.5f, TH_GLASS_LABEL);
-    else draw_spinner(TOP_W * 0.5f, 143, 8, g_time, TH_GLASS_LABEL_SECONDARY);
-    label_draw(&s_step[2], 24, 178, TH_LABEL_SECONDARY);
+    draw_card(14, 10, TOP_W - 28, 204, TH_R_CARD);
+    if (s_state == A_SIGNED_IN) draw_profile();
+    else draw_steps();
     draw_hints_bar();
-}
-
-static void draw_header(void) {
-    label_draw(&s_header, 14, 9, TH_LABEL);
-    float bw = s_back_l.w + 16;
-    draw_rrect(BOT_W - 14 - bw, 12, bw, 18, 9, s_press == 0 ? TH_FILL_1 : TH_FILL_2);
-    label_draw(&s_back_l, BOT_W - 14 - bw + 8, 12 + (18 - s_back_l.h) * 0.5f, TH_LABEL_SECONDARY);
 }
 
 static void draw_bottom(void) {
     backdrop_fill(false);
-    draw_header();
+    back_button(s_press == 0);
+    header_title(&s_header, TH_LIGHT);
     if (s_state == A_SIGNED_IN) {
-        float y = 46;
-        label_draw(&s_sync_title, 22, y, TH_LABEL_TERTIARY);
-        y += 16;
-        draw_rrect(8, y, BOT_W - 16, 4 * 28 + 8, TH_RADIUS_LG, TH_BG_RAISED);
         static const int icons[4] = {ui_ic_subs_idx, ui_ic_history_idx, ui_ic_later_idx, ui_ic_like_idx};
+        draw_card(12, 46, BOT_W - 24, 136, TH_R_CARD);
         for (int i = 0; i < 4; i++) {
-            float ry = y + 4 + i * 28;
-            if (i) draw_rect(46, ry, BOT_W - 62, 1, TH_SEPARATOR);
-            draw_icon(icons[i], 20, ry + 5, 18, acc());
-            label_draw(&s_sync[i], 48, ry + (28 - s_sync[i].h) * 0.5f, TH_LABEL);
-            draw_icon(ui_ic_check_idx, BOT_W - 36, ry + 7, 14, TH_POSITIVE);
+            float cy = 46 + 4 + 16 + i * 32;
+            if (i) draw_rect(24, cy - 16, BOT_W - 48, 1, TH_INK_LINE);
+            draw_icon(icons[i], 24, cy - 10, 20, TH_INK_SOFT);
+            label_draw(&s_sync[i], 54, cy - s_sync[i].h * 0.5f, TH_INK);
+            draw_circle(BOT_W - 34, cy, 9, TH_INK_GOOD);
+            draw_icon(ui_ic_check_idx, BOT_W - 41, cy - 7, 14, 0xFFFFFFFFu);
         }
         bool confirm = g_time < s_confirm_until;
-        draw_glass(12, BTN_Y, 144, BTN_H, BTN_H * 0.5f, GLASS_REGULAR);
-        if (s_press == 1) draw_rrect(12, BTN_Y, 144, BTN_H, BTN_H * 0.5f, 0x22FFFFFFu);
-        label_draw_center(&s_btn_switch, 84, BTN_Y + (BTN_H - s_btn_switch.h) * 0.5f, TH_GLASS_LABEL);
-        draw_glass(164, BTN_Y, 144, BTN_H, BTN_H * 0.5f, GLASS_REGULAR);
-        if (confirm) draw_rrect(164, BTN_Y, 144, BTN_H, BTN_H * 0.5f, col_fade(TH_CRITICAL, 0.35f));
-        if (s_press == 2) draw_rrect(164, BTN_Y, 144, BTN_H, BTN_H * 0.5f, 0x22FFFFFFu);
-        label_draw_center(&s_btn_out, 236, BTN_Y + (BTN_H - s_btn_out.h) * 0.5f, TH_CRITICAL);
+        button_draw(12, BTN_Y, 145, BTN_H, FACE_CREAM, &s_btn_switch, NULL, s_press == 1, 0);
+        button_draw(163, BTN_Y, 145, BTN_H, confirm ? FACE_RED : FACE_CREAM, &s_btn_out, NULL, s_press == 2, 0);
         return;
     }
-    draw_circle(BOT_W * 0.5f, 80, 24, TH_FILL_3);
-    draw_icon(ui_ic_person_idx, BOT_W * 0.5f - 12, 68, 24, s_state == A_ERROR ? TH_CAUTION : TH_LABEL_SECONDARY);
-    label_draw_center(&s_status, BOT_W * 0.5f, 118, TH_LABEL_SECONDARY);
-    if (s_state == A_WAITING || s_state == A_LOADING) draw_spinner(BOT_W * 0.5f, 190, 7, g_time, acc());
+    draw_card(12, 46, BOT_W - 24, 132, TH_R_CARD);
+    bool bad = s_state == A_ERROR;
+    draw_circle(BOT_W * 0.5f, 78, 20, bad ? TH_INK_WARN : TH_INK_GOOD);
+    draw_icon(bad ? ui_ic_alert_idx : ui_ic_person_idx, BOT_W * 0.5f - 12, 66, 24, 0xFFFFFFFFu);
+    label_draw_center(&s_status, BOT_W * 0.5f, 106, TH_INK);
+    if (s_state == A_WAITING || s_state == A_LOADING) draw_spinner(BOT_W * 0.5f, 210, 9, g_time, TH_LIGHT_SOFT);
+    else button_draw(12, BTN_Y, 296, BTN_H, FACE_GREEN, &s_go, NULL, s_press == 3, 0);
 }
 
 const Screen SCREEN_ACCOUNT = {enter, leave, update, draw_top, draw_bottom};

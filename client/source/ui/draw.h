@@ -1,17 +1,19 @@
-// Drawing primitives for Refract on the 3DS GPU: anti-aliased rounded shapes
-// from the alpha atlas, soft shadows, faked glass, icons, rounded images.
+// Drawing: anti-aliased rounded shapes and soft shadows from the alpha atlas, and the pieces every screen
+// is made of (cards, buttons, rows, chips), in the look ui/theme.h describes.
 // Every colour passes through a global opacity so whole views can fade.
 #pragma once
 #include <citro2d.h>
+#include <stdbool.h>
 
 #include "theme.h"
 
 typedef enum {
-    GLASS_REGULAR,  // bars and controls
-    GLASS_THICK,    // sheets, menus, larger surfaces
-    GLASS_TINTED,   // the one primary action
-    GLASS_CLEAR,    // over media, always on a scrim
-} GlassKind;
+    FACE_CREAM,  // the ordinary one
+    FACE_RED,    // the main thing to press
+    FACE_GREEN,  // another good one
+    FACE_DARK,   // not now
+    FACE_LIT,    // the one you're on
+} Face;
 
 void draw_init(void);
 void draw_exit(void);
@@ -26,11 +28,31 @@ void draw_rect(float x, float y, float w, float h, u32 c);
 void draw_rect_vgrad(float x, float y, float w, float h, u32 top, u32 bottom);
 void draw_rrect(float x, float y, float w, float h, float r, u32 c);
 void draw_rrect_vgrad(float x, float y, float w, float h, float r, u32 top, u32 bottom);
-// 1 px outline, colour fading from top to bottom (glass rims).
+// 1 px outline, colour fading from top to bottom.
 void draw_rring(float x, float y, float w, float h, float r, u32 top, u32 bottom);
 // Soft shadow around a rounded rect; spread 1 = 16 px of blur.
 void draw_shadow(float x, float y, float w, float h, float spread, u32 c);
-void draw_glass(float x, float y, float w, float h, float r, GlassKind kind);
+// A cream card with a soft shadow (corner radius r).
+void draw_card(float x, float y, float w, float h, float r);
+// A glossy button standing on its lip; pressed, it sinks onto it. lit (0..1) turns it gold as the
+// highlight arrives. Returns how far its words go down with it. Its face is h - 3 tall.
+float draw_button(float x, float y, float w, float h, Face face, bool pressed, float lit);
+// The same, round.
+float draw_round_button(float cx, float cy, float r, Face face, bool pressed);
+// What to write on it: the ink, and the shadow under white words (0 on cream and gold).
+u32 button_ink(Face face, float lit);
+// A list row: cream, gold as lit goes to 1.
+void draw_row(float x, float y, float w, float h, float lit);
+// Smoked glass straight on the walnut or the room.
+void draw_chip(float x, float y, float w, float h, float r);
+// A sunken track; on cream or on the walnut. `k` (0..1) of it filled with c.
+void draw_track(float x, float y, float w, float h, float k, u32 c, bool on_cream);
+// On / off, 44 x 24 (k: 0 off .. 1 on).
+#define TOGGLE_W 44.0f
+#define TOGGLE_H 24.0f
+void draw_toggle(float x, float y, float k);
+// Where you are in a long list: a slim bar at x, for a window y0..y0+h on content that tall.
+void draw_scrollbar(float x, float y0, float h, float content, float at);
 void draw_icon(int atlas_idx, float x, float y, float size, u32 c);
 // An atlas mask with a colour per corner (the logo's gradient).
 void draw_icon_grad(int atlas_idx, float x, float y, float size, u32 tl, u32 tr, u32 bl, u32 br);

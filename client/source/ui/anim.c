@@ -30,7 +30,7 @@ void spring_step(Spring* s, float dt) {
     float w = TWO_PI / s->response;
     float k = w * w;
     float c = 2.0f * s->damping * w;
-    // Semi-implicit Euler in small substeps: stable for every Refract spring
+    // Semi-implicit Euler in small substeps: stable for every spring used
     // (stiffest is `follow`, w = 70 rad/s, w * h = 0.28 < 2).
     int n = (int)ceilf(dt / MAX_SUBSTEP);
     float h = dt / (float)n;

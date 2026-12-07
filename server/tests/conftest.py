@@ -17,8 +17,17 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "data_dir", tmp_path)
     from popcornplay.app import create_app
 
-    with TestClient(create_app()) as c:
+    from popcornplay import remote
+
+    # Starting up looks at the tunnels in a thread of its own, which would race with the tests about them.
+    with monkeypatch.context() as m:
+        m.setattr(remote.remote, "apply", lambda *a, **k: None)
+        c = TestClient(create_app())
+        c.__enter__()
+    try:
         yield c
+    finally:
+        c.__exit__(None, None, None)
 
 
 @pytest.fixture()

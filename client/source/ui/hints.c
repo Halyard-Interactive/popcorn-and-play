@@ -9,8 +9,8 @@
 #define MAX_HINTS 8
 #define GAP 14.0f      // between hints
 #define INNER 5.0f     // between a button and its text
-#define FACE_R 7.5f    // A B X Y
-#define KEY_H 14.0f    // L R ZL ZR SELECT START
+#define FACE_R 8.0f    // A B X Y
+#define KEY_H 16.0f    // L R ZL ZR SELECT START
 
 static C2D_TextBuf s_buf, s_glyph_buf;
 static Label s_glyph[BTN_COUNT];
@@ -51,22 +51,23 @@ static float glyph_w(HintButton b) {
     return s_glyph[b].w + (b == BTN_SELECT || b == BTN_START ? 10 : 9);
 }
 
-// Face buttons: a filled disc with the letter. Shoulders: a rounded key. D-pad: a cross,
-// with the directions that apply drawn brighter.
-static float draw_glyph(HintButton b, float x, float cy, u32 fill, u32 ink) {
+// Letters: a round cream face. L R and the rest: a wide one. D-pad: a cross, with the directions that
+// apply drawn brighter.
+static float draw_glyph(HintButton b, float x, float cy) {
+    const u32 fill = 0xFFE0F4FFu, under = 0x90000000u;
     float w = glyph_w(b);
-    if (is_face(b)) {
-        draw_circle(x + FACE_R, cy, FACE_R, fill);
-        label_draw_center(&s_glyph[b], x + FACE_R, cy - s_glyph[b].h * 0.5f, ink);
-    } else if (is_dpad(b)) {
-        float c = x + 7.5f, arm = 4.2f, len = 15;
-        u32 dim = col_fade(fill, 0.55f);
-        draw_rrect(c - arm * 0.5f, cy - len * 0.5f, arm, len, 1.2f, b == BTN_DPAD_LR ? dim : fill);
-        draw_rrect(c - len * 0.5f, cy - arm * 0.5f, len, arm, 1.2f, b == BTN_DPAD_UD ? dim : fill);
-    } else {
-        draw_rrect(x, cy - KEY_H * 0.5f, w, KEY_H, b == BTN_SELECT || b == BTN_START ? KEY_H * 0.5f : 4, fill);
-        label_draw_center(&s_glyph[b], x + w * 0.5f, cy - s_glyph[b].h * 0.5f, ink);
+    if (is_dpad(b)) {
+        float c = x + 7.5f, arm = 5.0f, len = 15;
+        u32 dim = col_fade(fill, 0.5f);
+        draw_rrect(c - arm * 0.5f, cy - len * 0.5f + 1, arm, len, 1.5f, under);
+        draw_rrect(c - len * 0.5f, cy - arm * 0.5f + 1, len, arm, 1.5f, under);
+        draw_rrect(c - arm * 0.5f, cy - len * 0.5f, arm, len, 1.5f, b == BTN_DPAD_LR ? dim : fill);
+        draw_rrect(c - len * 0.5f, cy - arm * 0.5f, len, arm, 1.5f, b == BTN_DPAD_UD ? dim : fill);
+        return w;
     }
+    draw_rrect(x, cy - KEY_H * 0.5f + 1, w, KEY_H, KEY_H * 0.5f, under);
+    draw_rrect(x, cy - KEY_H * 0.5f, w, KEY_H, KEY_H * 0.5f, fill);
+    label_draw_center(&s_glyph[b], x + w * 0.5f, cy - s_glyph[b].h * 0.5f, TH_INK);
     return w;
 }
 
@@ -81,33 +82,23 @@ void hints_draw(const Hint* hints, int n, bool on_media) {
         for (int i = 0; i < n; i++) label_make(&s_text[i], s_buf, F_SMALL, hints[i].text ? hints[i].text : "", 140, 1);
     }
     // Fit: drop hints from the end until the row fits the screen.
-    float widths[MAX_HINTS], total = 0;
+    float total = 0;
     int shown = 0;
     for (int i = 0; i < n; i++) {
         float w = glyph_w(hints[i].b) + (hints[i].b2 != BTN_NONE ? 3 + glyph_w(hints[i].b2) : 0) + INNER + s_text[i].w;
         if (total + w + (shown ? GAP : 0) > TOP_W - 24) break;
-        widths[i] = w;
         total += w + (shown ? GAP : 0);
         shown++;
     }
+    if (shown == 0) return;
     float y = TOP_H - HINTS_H;
-    if (on_media) {
-        draw_rect_vgrad(0, y - 14, TOP_W, HINTS_H + 14, 0x00000000u, 0xB0000000u);
-    } else {
-        draw_rect_vgrad(0, y - 10, TOP_W, 10, TH_BG & 0x00FFFFFFu, TH_BG);
-        draw_rect(0, y, TOP_W, HINTS_H, TH_BG);
-        draw_rect(12, y, TOP_W - 24, 1, TH_SEPARATOR);
-    }
-    u32 fill = on_media ? 0xE6FFFFFFu : TH_LABEL_SECONDARY;
-    u32 ink = on_media ? 0xFF000000u : TH_BG | 0xFF000000u;
-    u32 text = on_media ? 0xE6FFFFFFu : TH_LABEL_SECONDARY;
-    float x = (TOP_W - total) * 0.5f, cy = y + HINTS_H * 0.5f + 1;
+    if (on_media) draw_rect_vgrad(0, y - 14, TOP_W, HINTS_H + 14, 0x00000000u, 0xB0000000u);
+    float x = (TOP_W - total) * 0.5f, cy = y + HINTS_H * 0.5f;
     for (int i = 0; i < shown; i++) {
-        x += draw_glyph(hints[i].b, x, cy, fill, ink);
-        if (hints[i].b2 != BTN_NONE) x += 3 + draw_glyph(hints[i].b2, x + 3, cy, fill, ink);
+        x += draw_glyph(hints[i].b, x, cy);
+        if (hints[i].b2 != BTN_NONE) x += 3 + draw_glyph(hints[i].b2, x + 3, cy);
         x += INNER;
-        label_draw(&s_text[i], x, cy - s_text[i].h * 0.5f, text);
+        label_draw_light(&s_text[i], x, cy - s_text[i].h * 0.5f, TH_LIGHT);
         x += s_text[i].w + GAP;
-        (void)widths;
     }
 }

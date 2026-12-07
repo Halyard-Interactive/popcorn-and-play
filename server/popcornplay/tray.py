@@ -6,10 +6,13 @@ from __future__ import annotations
 
 import logging
 import os
+import shutil
+import subprocess
 import sys
 import threading
 import time
 import webbrowser
+from pathlib import Path
 
 import httpx
 
@@ -34,7 +37,7 @@ def _message(text: str) -> None:
     if sys.platform == "win32":
         import ctypes
 
-        ctypes.windll.user32.MessageBoxW(None, text, "Popcorn & Play Server", 0x40)
+        ctypes.windll.user32.MessageBoxW(None, text, "Popcorn & Play", 0x40)
 
 
 def _already_running(port: int) -> bool:
@@ -44,8 +47,66 @@ def _already_running(port: int) -> bool:
         return False
 
 
-def run(port: int | None = None) -> int:
-    from . import installer
+def _version_at(port: int) -> str:
+    try:
+        return str(httpx.get(f"http://127.0.0.1:{port}/health", timeout=3).json().get("version", ""))
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def swap_program(exe: Path, new: Path, version: str, port: int, stop_serving, start_serving, wait: float = 120) -> None:
+    """Put the new program where this one is and start it. If it doesn't answer, put this one back and
+    carry on: a PC that's far away must never be left without a server. Returns once the new one runs."""
+    old = exe.with_name(exe.stem + ".old.exe")
+    old.unlink(missing_ok=True)
+    exe.rename(old)  # Windows lets a running program be renamed, not overwritten
+    child = None
+    try:
+        shutil.copyfile(new, exe)
+        stop_serving()
+        env = {k: v for k, v in os.environ.items() if not k.startswith("_PYI")}
+        env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"  # a program of its own, not a helper of this one
+        child = subprocess.Popen([str(exe), "--tray", "--updated"], cwd=exe.parent, env=env, close_fds=True)
+        end = time.monotonic() + wait
+        while time.monotonic() < end:
+            if _version_at(port) == version:
+                print(f"[update] version {version} is running", flush=True)
+                return
+            if child.poll() is not None:
+                raise RuntimeError(f"it ended at once (code {child.returncode})")
+            time.sleep(1)
+        raise RuntimeError("it didn't answer")
+    except Exception:
+        if child is not None and child.poll() is None:
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(child.pid)], capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW)
+        for _ in range(20):  # its file can stay locked for a moment
+            try:
+                exe.unlink(missing_ok=True)
+                old.rename(exe)
+                break
+            except OSError:
+                time.sleep(0.5)
+        start_serving()
+        raise
+
+
+def _tidy_after_update() -> None:
+    """The version before this one left its program beside it; it can go once that has ended."""
+
+    def run() -> None:
+        old = Path(sys.executable).with_name(Path(sys.executable).stem + ".old.exe")
+        for _ in range(30):
+            try:
+                old.unlink(missing_ok=True)
+                return
+            except OSError:
+                time.sleep(2)
+
+    threading.Thread(target=run, daemon=True).start()
+
+
+def run(port: int | None = None, updated: bool = False) -> int:
+    from . import installer, selfupdate
     from .config import FROZEN, settings
 
     if port:
@@ -59,8 +120,14 @@ def run(port: int | None = None) -> int:
 
         autostart.migrate()
         shortcut.ensure()
+    for _ in range(40 if updated else 0):  # the version before is letting go of the port
+        if not _already_running(settings.port):
+            break
+        time.sleep(0.5)
+    if FROZEN:
+        _tidy_after_update()
     if _already_running(settings.port):
-        _message("Popcorn & Play Server is already running. Look for its icon in the taskbar tray (by the clock).")
+        _message("Popcorn & Play is already running. Look for its icon in the taskbar tray (by the clock).")
         return 0
 
     import pystray
@@ -82,6 +149,7 @@ def run(port: int | None = None) -> int:
     thread = threading.Thread(target=server.run, name="server", daemon=True)
     thread.start()
     stopping = threading.Event()
+    paused = threading.Event()  # on purpose, for the new version to take the port
 
     def keep_serving() -> None:
         """If the server stops answering on its port (whatever the cause), start it again, so a 3DS
@@ -91,6 +159,9 @@ def run(port: int | None = None) -> int:
 
         misses = 0
         while not stopping.wait(20):
+            if paused.is_set():
+                misses = 0
+                continue
             try:
                 with urllib.request.urlopen(f"http://127.0.0.1:{settings.port}/health", timeout=8) as r:
                     r.read(64)
@@ -132,7 +203,24 @@ def run(port: int | None = None) -> int:
         pystray.MenuItem("Start with Windows", toggle_autostart, checked=lambda item: autostart.enabled()),
         pystray.MenuItem("Quit", quit_app),
     )
-    icon = pystray.Icon("popcornplay", Image.open(WEB / "icon.png"), "Popcorn & Play Server", menu)
+    def stop_serving() -> None:
+        paused.set()
+        server.should_exit = True
+        thread.join(timeout=20)
+
+    def start_serving() -> None:
+        nonlocal server, thread
+        server = new_server()
+        thread = threading.Thread(target=server.run, name="server", daemon=True)
+        thread.start()
+        paused.clear()
+
+    def swap(new: Path, version: str) -> None:
+        swap_program(Path(sys.executable), new, version, settings.port, stop_serving, start_serving)
+        stopping.set()
+        icon.stop()
+
+    icon = pystray.Icon("popcornplay", Image.open(WEB / "icon.png"), "Popcorn & Play", menu)
 
     def after_start(icon) -> None:
         icon.visible = True
@@ -141,16 +229,18 @@ def run(port: int | None = None) -> int:
                 break
             time.sleep(0.1)
         if not server.started:
-            _message(f"Popcorn & Play Server couldn't start. Is another program using port {settings.port}?")
+            _message(f"Popcorn & Play couldn't start. Is another program using port {settings.port}?")
             icon.stop()
             return
         print(f"dashboard: {admin_url()}", flush=True)
         # First run: nothing paired yet, so show the setup page.
         if pairing.device_count() == 0 and not os.environ.get("POPCORN_NO_BROWSER"):
             open_dashboard()
-        else:
-            icon.notify("Running in the background. Double-click the icon for the dashboard.", "Popcorn & Play Server")
+        elif not updated:
+            icon.notify("Running in the background. Double-click the icon for the dashboard.", "Popcorn & Play")
         if FROZEN:
+            selfupdate.swap = swap
+            selfupdate.start(stopping)
             msg = installer.update_ytdlp()
             print(f"[yt-dlp] {msg}", flush=True)
 

@@ -21,8 +21,7 @@ CACHE_VERSION = "v2"  # bump when the baked format or look changes
 
 # Sizes the client draws (keep in sync with client/source/ui/screens/home.c).
 LIST = (96, 54, False)
-HERO = (288, 162, False)
-BACKDROP = (80, 45, True)  # the ambient gradient (new size: new cache files on the 3DS too)
+HERO = (256, 144, False)  # on the television
 
 # Event-loop-bound state, recreated if the loop changes (tests run several loops).
 _loop: asyncio.AbstractEventLoop | None = None
@@ -190,13 +189,13 @@ async def _prewarm_one(video_id: str, size: tuple[int, int, bool]) -> None:
 
 
 def prewarm(video_ids: list[str], hero_count: int = 6) -> None:
-    """Bake list thumbnails for a page, then hero + backdrop for its items.
+    """Bake list thumbnails for a page, then the larger ones for the top screen.
 
     List thumbnails go first (the 3DS asks for those right away), then the
     top-screen pictures in list order, so whichever video the user moves to
     next is already baked."""
     tasks = [_prewarm_one(v, LIST) for v in video_ids]
     for v in video_ids[:hero_count]:
-        tasks += [_prewarm_one(v, HERO), _prewarm_one(v, BACKDROP)]
+        tasks.append(_prewarm_one(v, HERO))
     for t in tasks:
         asyncio.get_running_loop().create_task(t)

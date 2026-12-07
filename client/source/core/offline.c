@@ -323,7 +323,7 @@ static void ask_run(void* arg, NetCtx* net) {
 
 static void ask_done(void* arg) {
     AskJob* j = arg;
-    if (!j->ok) app_toast("Couldn't reach your PC to start the download", ui_ic_alert_idx, TH_CAUTION);
+    if (!j->ok) app_toast("Couldn't reach your PC to start the download", ui_ic_alert_idx, TH_INK_WARN);
     offline_poke();
     free(j);
 }

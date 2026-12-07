@@ -1,8 +1,8 @@
 <#
 .SYNOPSIS
-  Build "Popcorn & Play Server.exe": the server as one Windows app with a tray icon.
+  Build PopcornPlayServer.exe: the server as one Windows app with a tray icon.
   It carries the latest 3DS build (client/popcornplay.cia), so build that first
-  (tools/build.ps1 cia). Output: dist/Popcorn & Play Server.exe
+  (tools/build.ps1 cia). Output: dist/PopcornPlayServer.exe
 #>
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
@@ -11,12 +11,11 @@ if (-not $py) { $py = "python" }
 foreach ($f in "popcornplay.cia", "popcornplay.3dsx", "popcornplay.build.json") {
   if (-not (Test-Path "$root\client\$f")) { throw "client\$f is missing: run tools\build.ps1 cia first" }
 }
-& $py "$root\tools\brand\make_brand.py" softtube | Out-Null
 
 $work = "$root\build\pyi"
 $args = @(
   "-m", "PyInstaller", "--noconfirm", "--clean", "--onefile", "--windowed",
-  "--name", "Popcorn & Play Server",
+  "--name", "PopcornPlayServer",
   "--icon", "$root\server\popcornplay\web\popcornplay.ico",
   "--distpath", "$root\dist", "--workpath", $work, "--specpath", $work,
   "--paths", "$root\server",
@@ -34,5 +33,5 @@ $args = @(
 $ErrorActionPreference = "Continue"
 & $py @args 2>&1 | Select-String -Pattern "ERROR|Building EXE|completed successfully" | ForEach-Object { "$_" }
 if ($LASTEXITCODE -ne 0) { Write-Error "PyInstaller failed"; exit 1 }
-$exe = Get-Item "$root\dist\Popcorn & Play Server.exe"
+$exe = Get-Item "$root\dist\PopcornPlayServer.exe"
 "built $($exe.FullName) ($([math]::Round($exe.Length / 1MB)) MB)"

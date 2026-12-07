@@ -40,7 +40,10 @@ CFLAGS	:=	-g -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers
 			$(ARCH)
 
 BEACON_URL	?=
-CFLAGS	+=	$(INCLUDE) -D__3DS__ -DAPP_VERSION=\"$(APP_VERSION)\" -DAPP_BUILD=$(APP_BUILD)u -DBEACON_URL=\"$(BEACON_URL)\" -std=gnu11
+# An update test: make UPDATE_TEST=http://<pc>:8797/rel (never for a build that's handed out)
+UPDATE_TEST	?=
+CFLAGS	+=	$(INCLUDE) -D__3DS__ -DAPP_VERSION=\"$(APP_VERSION)\" -DAPP_BUILD=$(APP_BUILD)u -DBEACON_URL=\"$(BEACON_URL)\" \
+			$(if $(UPDATE_TEST),-DTEST_UPDATES -DUPDATE_FROM=\"$(UPDATE_TEST)\") -std=gnu11
 
 CXXFLAGS	:= $(CFLAGS) -fno-rtti -fno-exceptions -std=gnu++11
 
@@ -140,7 +143,7 @@ endif
 MAKEROM		?=	makerom
 BANNERTOOL	?=	bannertool
 # Optional start logo file. Empty: the RSF's built-in Homebrew logo, which is
-# the only one known to work. The custom logo from tools/brand/make_logo.py
+# the only one known to work. A custom one made here
 # crashed the HOME Menu on hardware (ARM11 prefetch abort in "menu").
 LOGO		?=
 

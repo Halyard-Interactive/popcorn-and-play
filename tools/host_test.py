@@ -19,6 +19,7 @@ OUT = ROOT / "client" / "tests" / "build"
 
 PURE = [
     "ui/anim.c",
+    "ui/nav.c",
     "ui/scroll.c",
     "ui/textfit.c",
     "core/feed.c",

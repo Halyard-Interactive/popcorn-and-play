@@ -1,7 +1,9 @@
-// Self-update: when the server has a newer build, save its .cia on the SD card in
-// the background (a drop carries on where it stopped), check its SHA-256, install
-// it with the AM service, and offer a restart. Only for the installed app; a .3dsx run from the Homebrew Launcher
-// is a development build and never updates itself.
+// Self-update from the project's newest GitHub release, on any Wi-Fi: no PC needed.
+// Each release has a latest.json (tools/release.ps1 writes it): the version, the build, and the .cia's name,
+// size and SHA-256. When its build is newer, the .cia is saved on the SD card in the background (a drop
+// carries on where it stopped), checked, installed with the AM service, and a restart is offered. Files only
+// ever come from this project's own releases, whatever latest.json says. Only for the installed app; a .3dsx
+// run from the Homebrew Launcher is a development build and never updates itself.
 #pragma once
 #include <stdbool.h>
 #include <stddef.h>
@@ -20,8 +22,9 @@ typedef enum {
 
 typedef struct {
     UpdateState state;
-    unsigned build;    // server's build
-    char version[16];  // server's version string
+    unsigned build;    // the newest one
+    char version[16];
+    char notes[200];   // what's new, in a sentence or two
     float progress;    // 0..1 while downloading
     char error[64];
 } UpdateInfo;
@@ -29,9 +32,8 @@ typedef struct {
 void update_init(void);
 // Check now (no-op while a check or download runs). Installs if newer.
 void update_check(void);
-// Call every frame: copies the worker's state for the UI and schedules
-// periodic checks while the server is online.
-void update_tick(bool server_online, float now);
+// Call every frame: copies the worker's state for the UI, and looks now and then (Settings: Automatic updates).
+void update_tick(float now);
 const UpdateInfo* update_info(void);
 // Relaunch into the installed update (app exits; the system starts it again).
 void update_restart(void);

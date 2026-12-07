@@ -7,7 +7,7 @@ real console has. This checks what we have been bitten by, or could be:
     Without one, the HOME Menu refuses to start it with the misleading
     error "The SD card was removed".
   - the logo must be makerom's Homebrew logo, byte for byte. A custom one
-    (tools/brand/make_logo.py) passed every structural check here and still
+    (tools/brand/logo_kit.py) passed every structural check here and still
     crashed the HOME Menu on hardware (ARM11 prefetch abort in "menu").
 
 Run: python tools/check_cia.py client/popcornplay.cia   (exit code 1 on a problem)

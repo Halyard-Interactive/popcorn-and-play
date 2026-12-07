@@ -12,7 +12,8 @@
 #define NCH 4
 
 static const char* NAMES[SFX_COUNT] = {"move", "select", "back",  "tab",  "on",   "off",  "open",
-                                       "close", "refresh", "error", "toast", "tick", "intro"};
+                                       "close", "refresh", "error", "toast", "tick", "intro",
+                                       "pop1", "pop2", "pop3", "lamp", "tv"};
 
 static s16* s_pcm[SFX_COUNT];
 static u32 s_len[SFX_COUNT];  // samples

@@ -7,6 +7,7 @@
 #include "core/cts.h"
 #include "core/feed.h"
 #include "player/sync.h"
+#include "ui/nav.h"
 #include "ui/anim.h"
 #include "ui/scroll.h"
 #include "ui/textfit.h"
@@ -390,7 +391,39 @@ static void test_refresh_count(void) {
     CHECK(refreshes_since(5000, 10, tps) == 0);
 }
 
+// The title screen's buttons: every one can be reached, and going down across a wide one comes back to the
+// same column.
+static void test_nav_title_menu(void) {
+    const NavRect r[7] = {{10, 38, 300, 60, true},  {10, 103, 147, 50, true},  {163, 103, 147, 50, true}, {10, 158, 96, 46, true},
+                          {112, 158, 96, 46, true}, {214, 158, 96, 46, true}, {10, 209, 300, 27, true}};
+    float gx, gy;
+    nav_home(r, 2, &gx, &gy);  // Search
+    int at = nav_next(r, 7, 2, 0, -1, &gx, &gy);
+    CHECK(at == 0);  // up: Watch
+    CHECK(nav_next(r, 7, at, 0, 1, &gx, &gy) == 2);  // and down again: Search, not Keep watching
+    nav_home(r, 5, &gx, &gy);
+    CHECK(nav_next(r, 7, 5, 0, 1, &gx, &gy) == 6);  // down to the bottom line
+    CHECK(nav_next(r, 7, 6, 0, -1, &gx, &gy) == 5);
+    nav_home(r, 3, &gx, &gy);
+    CHECK(nav_next(r, 7, 3, 1, 0, &gx, &gy) == 4);
+    CHECK(nav_next(r, 7, 3, -1, 0, &gx, &gy) == -1);  // nothing that way
+}
+
+static void test_nav_stick_and_repeat(void) {
+    CHECK(stick_dir(STICK_NONE, 20, -30) == STICK_NONE);  // resting
+    CHECK(stick_dir(STICK_NONE, 30, 120) == STICK_UP);
+    CHECK(stick_dir(STICK_UP, 100, 110) == STICK_UP);  // a wobble doesn't change direction
+    CHECK(stick_dir(STICK_UP, 140, 70) == STICK_RIGHT);
+    Repeat rep = {0};
+    int steps = 0;
+    for (int i = 0; i < 60; i++) steps += repeat_step(&rep, 1, 1.0f / 60.0f);
+    CHECK(steps >= 4 && steps <= 7);  // held for a second
+    CHECK(!repeat_step(&rep, 0, 0.016f) && repeat_step(&rep, -1, 0.016f));
+}
+
 int main(void) {
+    test_nav_title_menu();
+    test_nav_stick_and_repeat();
     test_spring_converges();
     test_spring_critical_no_overshoot();
     test_spring_frame_rate_independent();

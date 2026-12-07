@@ -2,15 +2,22 @@
 #include "../../app.h"
 #include "../../core/feed.h"
 
-extern const Screen SCREEN_SPLASH;    // start-up intro
+extern const Screen SCREEN_TITLE;     // the opening, then the main menu
 extern const Screen SCREEN_SETUP;     // server address + pairing
-extern const Screen SCREEN_HOME;      // tabs, feed, hero
+extern const Screen SCREEN_HOME;      // the lists, the highlighted video on the television
 extern const Screen SCREEN_SETTINGS;  // settings, with explanations on the top screen
 extern const Screen SCREEN_PLAYER;    // a video playing
 extern const Screen SCREEN_ACCOUNT;   // YouTube sign-in with a code
 
-// Load the feed early (called by the start screen) so Home opens filled.
+// Load the feed early (called by the title screen) so the lists open filled.
 void home_prepare(void);
+// Open the lists at one of them (with the curtain).
+enum { HOME_SUBS, HOME_SEARCH, HOME_LATER, HOME_HISTORY, HOME_DOWNLOADS };
+void home_open(int tab);
+// The newest video from your channels, or NULL.
+const VideoItem* home_newest(void);
+// Settings; B returns to `back`.
+void settings_open(const Screen* back);
 // Open Setup at the pairing step (Settings > Pair again).
 void setup_open_pairing(void);
 // Play a video (from any list).

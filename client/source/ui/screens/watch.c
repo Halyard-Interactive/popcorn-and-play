@@ -9,7 +9,7 @@
 //   Y Watch Later   SELECT quality (a list)   START skip a SponsorBlock part (when it asks)
 // B leaves the video playing (a small picture on the top screen, a Now playing bar on Home);
 // stop it from that bar.
-// Audio only (a quality): no video; the top screen shows the video's picture over a soft blur of it.
+// Audio only (a quality): no video; the video's picture is on the living room's television.
 // The bottom screen dims after a while without a press (Settings: Dim bottom screen); the touch
 // that wakes it does nothing else.
 #include <math.h>
@@ -33,32 +33,45 @@
 #include "../../core/offline.h"
 #include "../backdrop.h"
 #include "../hints.h"
+#include "../menu.h"
+#include "../pics.h"
 #include "../scroll.h"
 #include "../tex.h"
 #include "../text.h"
 #include "screens.h"
 #include "ui.h"
 
-#define TABS_X 52.0f
+#define TABS_X (BACK_X + BACK_W + 6.0f)
 #define TABS_W (BOT_W - TABS_X - 8.0f)
-#define TABS_Y 8.0f
-#define TABS_H 28.0f
-#define CONTENT_Y 42.0f
+#define TABS_Y BACK_Y
+#define TABS_H BACK_H
+#define CONTENT_Y 44.0f
 #define BAR_X 16.0f
 #define BAR_W (BOT_W - 32.0f)
-#define BAR_Y 120.0f
-#define CTRL_Y 140.0f
-#define ACT_Y 196.0f
-#define ACT_H 38.0f
-#define SUB_W 84.0f
+#define BAR_Y 122.0f
+#define PLAY_Y 166.0f  // the middle of the play button
+#define PLAY_R 23.0f
+#define SKIP_W 72.0f
+#define SKIP_H 38.0f
+#define SKIP_DX 44.0f  // from the middle of the screen to a skip button
+#define ACT_Y 194.0f
+#define ACT_H 42.0f
+#define SUB_W 92.0f
+#define SUB_H 30.0f
 #define CHROME_SECS 3.0f
 #define NEXT_MAX 20
-#define NEXT_ROW 62.0f
-#define NEXT_TOP 78.0f
+#define NEXT_ROW 67.0f
+#define NEXT_BOX 62.0f
+#define NEXT_TOP 90.0f
 #define NEXT_THUMB_W 96
 #define NEXT_THUMB_H 54
+#define AUTO_H 38.0f
+#define DET_X 8.0f
+#define DET_W 298.0f
+#define DET_PAD 12.0f
+#define CH_ROW 30.0f
 #define AUTOPLAY_SECS 6.0f
-#define QROW 26.0f  // a row of the quality sheet
+#define QROW 27.0f  // a row of the quality sheet
 
 enum { TAB_PLAYING, TAB_DETAILS, TAB_NEXT, TAB_N };
 enum { ACT_LIKE, ACT_LATER, ACT_DOWNLOAD, ACT_QUALITY, ACT_N };
@@ -74,12 +87,12 @@ static const char* SB_ASK_TEXT[SB_CAT_COUNT] = {"Skip sponsor", "Skip self-promo
                                            "Skip outro", "Skip recap", "Skip non-music", "Skip tangent"};
 
 static C2D_TextBuf s_buf, s_dyn, s_stats_buf, s_det_buf, s_next_buf;
-static Label s_title, s_meta, s_chan, s_time_l, s_time_r, s_state, s_err, s_err_hint, s_chapter;
+static Label s_title, s_meta, s_chan, s_time_l, s_time_r, s_state, s_err, s_chapter;
 static Label s_act[ACT_N], s_rew, s_fwd, s_sub, s_tab_label[TAB_N], s_ask, s_start;
 static Label s_stats[11];
 static Label s_det_title, s_det_meta, s_det_audio, s_det_desc, s_det_ch_head, s_det_debug, s_det_desc_head;
 static Label s_ch_time[24], s_ch_name[24];
-static Label s_next_head, s_next_auto, s_next_empty, s_up_title, s_up_label;
+static Label s_next_head, s_next_empty, s_up_title, s_up_label;
 static bool s_labels_for_info, s_det_built;
 static int s_last_secs = -1, s_last_chapter = -2;
 static float s_stats_next;
@@ -101,7 +114,7 @@ static float s_auto_kbps;   // last measured download speed (auto quality)
 static unsigned s_skipped;  // SponsorBlock parts already skipped (bit per part)
 static int s_ask_seg = -1;  // the part the player is offering to skip (ask mode)
 static Scroller s_det_scroll, s_next_scroll;
-static float s_det_h;
+static float s_det_h, s_det_ch_y, s_det_desc_y, s_det_card_h, s_det_debug_y;  // content positions
 static bool s_dragging;
 static unsigned s_rev_seen;  // player_info()->rev the labels were made for
 
@@ -110,7 +123,7 @@ static struct {
     VideoItem items[NEXT_MAX];
     Thumb thumb[NEXT_MAX];
     unsigned gen[NEXT_MAX];
-    Label title[NEXT_MAX], meta[NEXT_MAX];
+    Label title[NEXT_MAX], meta[NEXT_MAX], length[NEXT_MAX];
     int count, sel;
     bool loading, loaded;
     unsigned req;
@@ -122,12 +135,10 @@ static float s_autoplay_at = -1;  // when the next video starts (after one ends)
 // Audio only: the video's picture instead of the video.
 #define ART_W 320
 #define ART_H 180
-#define ART_X ((TOP_W - ART_W) * 0.5f)
-#define ART_Y 16.0f
-static Thumb s_art, s_art_back;  // the picture, and a small blurred copy for the background
+static Thumb s_art;
 static unsigned s_art_gen;
 static char s_art_id[16];
-static Label s_art_label;
+static Label s_art_title, s_art_label;
 
 // Dimming the bottom screen.
 #define DIM_ALPHA 200.0f  // how dark it gets (of 255)
@@ -152,6 +163,7 @@ static char s_switch_text[48];
 
 // Playing on after B (picture-in-picture and the Now playing bar).
 static bool s_minimized;
+static const Screen* s_from = &SCREEN_HOME;  // where it was opened: B goes back there
 static Label s_mini_title, s_mini_sub;
 static C2D_TextBuf s_mini_buf;
 
@@ -183,7 +195,7 @@ static void step_down_after_stall(const PlayerStats* ps) {
             if (strcmp(QUALITY[q].key, key) == 0) name = QUALITY[q].name;
         char msg[96];
         snprintf(msg, sizeof msg, "Switched to %s so the video stops pausing", name);
-        app_toast(msg, ui_ic_settings_idx, TH_CAUTION);
+        app_toast(msg, ui_ic_settings_idx, TH_INK_WARN);
         snprintf(s_switch_text, sizeof s_switch_text, "Switching to %s", name);
         player_switch_quality(key);
         s_step_down_at = g_time;
@@ -202,7 +214,6 @@ static bool audio_mode(void) {
 static void art_release(void) {
     s_art_gen++;
     thumb_release(&s_art);
-    thumb_release(&s_art_back);
     s_art_id[0] = 0;
 }
 
@@ -211,10 +222,9 @@ static void art_tick(void) {
     if (!audio_mode() || !s_item.id[0] || strcmp(s_art_id, s_item.id) == 0) return;
     art_release();
     snprintf(s_art_id, sizeof s_art_id, "%s", s_item.id);
-    ThumbReq req[2] = {{&s_art, &s_art_gen, "", ART_W, ART_H, false}, {&s_art_back, &s_art_gen, "", 80, 45, true}};
-    memcpy(req[0].id, s_art_id, sizeof req[0].id);
-    memcpy(req[1].id, s_art_id, sizeof req[1].id);
-    thumb_fetch_batch(req, 2, Q_HERO);
+    ThumbReq req = {&s_art, &s_art_gen, "", ART_W, ART_H, false};
+    memcpy(req.id, s_art_id, sizeof req.id);
+    thumb_fetch_batch(&req, 1, Q_HERO);
 }
 
 static float art_fade(const Thumb* t) {
@@ -271,7 +281,7 @@ static void act_done(void* arg) {
         if (j->what == ACT_LATER) player_set_saved(j->del);
         else if (j->what == C_SUB) player_set_subscribed(j->del);
         else player_set_like(j->like_before);
-        app_toast(j->detail[0] ? j->detail : "Couldn't reach the server", ui_ic_alert_idx, TH_CAUTION);
+        app_toast(j->detail[0] ? j->detail : "Couldn't reach your PC", ui_ic_alert_idx, TH_INK_WARN);
         sfx_play(SFX_ERROR);
         s_labels_for_info = false;
     }
@@ -294,7 +304,7 @@ static void toggle_later(void) {
     player_set_saved(!in->saved);
     spring_kick(&s_act_pop[ACT_LATER], 7.0f);
     sfx_play(in->saved ? SFX_ON : SFX_OFF);
-    app_toast(in->saved ? "Saved to Watch Later" : "Removed from Watch Later", ui_ic_later_idx, acc());
+    app_toast(in->saved ? "Saved to Watch Later" : "Removed from Watch Later", ui_ic_later_idx, acc_fill());
     submit(j);
 }
 
@@ -327,7 +337,7 @@ static void toggle_sub(void) {
     player_set_subscribed(!in->subscribed);
     spring_kick(&s_sub_pop, 8.0f);
     sfx_play(in->subscribed ? SFX_ON : SFX_OFF);
-    app_toast(in->subscribed ? "Subscribed" : "Unsubscribed", ui_ic_subs_idx, acc());
+    app_toast(in->subscribed ? "Subscribed" : "Unsubscribed", ui_ic_subs_idx, acc_fill());
     submit(j);
 }
 
@@ -343,7 +353,7 @@ static void toggle_like(void) {
     player_set_like(liked ? "INDIFFERENT" : "LIKE");
     spring_kick(&s_act_pop[ACT_LIKE], 9.0f);
     sfx_play(liked ? SFX_OFF : SFX_ON);
-    app_toast(liked ? "Like removed" : "Liked", ui_ic_like_on_idx, acc());
+    app_toast(liked ? "Like removed" : "Liked", ui_ic_like_on_idx, acc_fill());
     submit(j);
 }
 
@@ -382,7 +392,7 @@ static void set_quality(int q) {
 static void cycle_quality(void) {
     if (player_info()->offline) {  // a download comes in the quality it was saved in
         sfx_play(SFX_ERROR);
-        app_toast("Downloads play in the quality they were saved in", ui_ic_download_idx, acc());
+        app_toast("Downloads play in the quality they were saved in", ui_ic_download_idx, acc_fill());
         return;
     }
     qsheet_open();
@@ -398,10 +408,10 @@ static void dsheet_build(void) {
         if (dur <= 0) snprintf(note, sizeof note, "%s", "");
         else if (b >= 1000ull * 1024 * 1024) snprintf(note, sizeof note, "about %.1f GB", (double)b / (1024.0 * 1024 * 1024));
         else snprintf(note, sizeof note, "about %llu MB", (unsigned long long)((b + (1 << 19)) >> 20));
-        label_make(&s_dname[i], s_dbuf, F_BODY, offline_quality_name(DL_KEYS[i]), 140, 1);
+        label_make(&s_dname[i], s_dbuf, F_HEAD, offline_quality_name(DL_KEYS[i]), 140, 1);
         label_make(&s_dnote[i], s_dbuf, F_META, note, 130, 1);
     }
-    label_make(&s_dtitle, s_dbuf, F_HEAD, "Download to watch with no internet", 280, 1);
+    label_make(&s_dtitle, s_dbuf, F_TITLE, "Save it to the SD card", 270, 1);
     u64 freeb, total, used;
     offline_storage(&freeb, &total, &used);
     char space[64];
@@ -415,7 +425,7 @@ static void dsheet_open(void) {
     if (!in->ready) return;
     if (in->offline) {
         sfx_play(SFX_ERROR);
-        app_toast("This is the download: it plays with no internet", ui_ic_download_idx, acc());
+        app_toast("This is the download: it plays with no internet", ui_ic_download_idx, acc_fill());
         return;
     }
     OffState ds;
@@ -424,7 +434,7 @@ static void dsheet_open(void) {
     if (offline_state(in->id, &ds, &dp, dq, sizeof dq) && ds != OFF_FAILED) {
         sfx_play(SFX_SELECT);
         app_toast(ds == OFF_SAVED ? "Already downloaded: find it in Downloads" : "Downloading: follow it in Downloads",
-                  ui_ic_download_idx, acc());
+                  ui_ic_download_idx, acc_fill());
         return;
     }
     dsheet_build();
@@ -454,7 +464,7 @@ static void dsheet_pick(int i) {
     sfx_play(SFX_SELECT);
     char msg[96];
     snprintf(msg, sizeof msg, "Downloading in %s: it shows in Downloads", offline_quality_name(DL_KEYS[i]));
-    app_toast(msg, ui_ic_download_idx, TH_POSITIVE);
+    app_toast(msg, ui_ic_download_idx, TH_INK_GOOD);
     s_labels_for_info = false;
 }
 
@@ -495,8 +505,11 @@ static void next_done(void* arg) {
                 format_views(N.items[i].views, views, sizeof views);
                 snprintf(meta, sizeof meta, "%s%s%s", N.items[i].channel, N.items[i].views ? " \xC2\xB7 " : "",
                          N.items[i].views ? views : "");
-                label_make(&N.title[i], s_next_buf, F_BODY, N.items[i].title, BOT_W - 136, 2);
-                label_make(&N.meta[i], s_next_buf, F_META, meta, BOT_W - 136, 1);
+                label_make(&N.title[i], s_next_buf, F_HEAD, N.items[i].title, 182, 2);
+                label_make(&N.meta[i], s_next_buf, F_META, meta, 182, 1);
+                char dur[16];
+                format_duration(N.items[i].duration, dur, sizeof dur);
+                if (!dur[0] || !label_make(&N.length[i], s_next_buf, F_SMALL, dur, 70, 1)) N.length[i].valid = false;
             }
             N.born = g_time;
             scroller_set_range(&s_next_scroll, 0, fmaxf(0, NEXT_TOP + N.count * NEXT_ROW + 12 - BOT_H));
@@ -568,10 +581,10 @@ static void build_labels(void) {
     label_make(&s_title, s_buf, F_HEAD, title, BOT_W - 28, 2);
     char meta[160], subs[32] = "";
     if (in->subscribers > 0) format_count(in->subscribers, "subscribers", subs, sizeof subs);
-    label_make(&s_chan, s_buf, F_BODY, channel, BOT_W - 40 - SUB_W, 1);
+    label_make(&s_chan, s_buf, F_META, channel, BOT_W - 40 - SUB_W, 1);
     snprintf(meta, sizeof meta, "%s", subs);
-    if (!label_make(&s_meta, s_buf, F_META, meta, BOT_W - 40 - SUB_W, 1)) s_meta.valid = false;
-    float aw = (BOT_W - 16 - (visible_actions() - 1) * 6) / (float)visible_actions() - 6;
+    if (!label_make(&s_meta, s_buf, F_SMALL, meta, BOT_W - 40 - SUB_W, 1)) s_meta.valid = false;
+    float aw = (BOT_W - 16 - (visible_actions() - 1) * 6) / (float)visible_actions() - 4;
     label_make(&s_act[ACT_LATER], s_buf, F_SMALL, in->saved ? "Saved" : "Later", aw, 1);
     label_make(&s_act[ACT_LIKE], s_buf, F_SMALL, strcmp(in->like, "LIKE") == 0 ? "Liked" : "Like", aw, 1);
     label_make(&s_act[ACT_QUALITY], s_buf, F_SMALL, in->offline ? offline_quality_name(in->quality) : QUALITY[g_config.quality].name,
@@ -588,30 +601,30 @@ static void build_labels(void) {
         }
         label_make(&s_act[ACT_DOWNLOAD], s_buf, F_SMALL, dl, aw, 1);
     }
-    label_make(&s_sub, s_buf, F_SMALL, in->subscribed ? "Subscribed" : "Subscribe", SUB_W - 10, 1);
+    label_make(&s_sub, s_buf, F_HEAD, in->subscribed ? "Subscribed" : "Subscribe", SUB_W - 8, 1);
     char t[16];
     snprintf(t, sizeof t, "%d", g_config.skip_short);
-    label_make(&s_rew, s_buf, F_SMALL, t, 30, 1);
-    label_make(&s_fwd, s_buf, F_SMALL, t, 30, 1);
+    label_make(&s_rew, s_buf, F_HEAD, t, 30, 1);
+    label_make(&s_fwd, s_buf, F_HEAD, t, 30, 1);
     static const char* tabs[TAB_N] = {"Playing", "Details", "Up next"};
     for (int i = 0; i < TAB_N; i++) label_make(&s_tab_label[i], s_buf, F_SMALL, tabs[i], TABS_W / TAB_N - 8, 1);
-    label_make(&s_err_hint, s_buf, F_META, "Press A to try again, B to go back.", 260, 1);
     label_make(&s_start, s_buf, F_SMALL, "START", 60, 1);
-    label_make(&s_art_label, s_buf, F_SMALL, "Audio only", 120, 1);
-    label_make(&s_qtitle, s_buf, F_HEAD, "Quality", 200, 1);
+    label_make(&s_art_title, s_buf, F_TITLE, title, 350, 1);
+    snprintf(meta, sizeof meta, "Audio only%s%s", channel[0] ? " \xC2\xB7 " : "", channel);
+    label_make(&s_art_label, s_buf, F_META, meta, 320, 1);
+    label_make(&s_qtitle, s_buf, F_TITLE, "Quality", 200, 1);
     for (int pos = 0; pos < QUALITY_COUNT; pos++) {
         int q = QUALITY_ORDER[pos];
         char note[48];
         if (q == QUALITY_AUTO) snprintf(note, sizeof note, "picks for your Wi-Fi");
         else if (q == QUALITY_AUDIO) snprintf(note, sizeof note, "just the sound");
         else snprintf(note, sizeof note, "%d fps \xC2\xB7 from %dp", QUALITY[q].fps, QUALITY[q].source);
-        label_make(&s_qname[pos], s_buf, F_BODY, QUALITY[q].name, 120, 1);
+        label_make(&s_qname[pos], s_buf, F_HEAD, QUALITY[q].name, 120, 1);
         label_make(&s_qnote[pos], s_buf, F_META, note, 150, 1);
     }
-    label_make(&s_next_head, s_buf, F_BODY, "Autoplay", 140, 1);
-    label_make(&s_next_auto, s_buf, F_META, "Plays the first one when this ends", 200, 1);
-    label_make(&s_next_empty, s_buf, F_META, in->account || !in->ready ? "Looking for videos..." :
-               "Sign in to YouTube in Settings to see what's next.", 280, 2);
+    label_make(&s_next_head, s_buf, F_TITLE, "Play the next one by itself", 230, 1);
+    label_make(&s_next_empty, s_buf, F_BODY, in->account || !in->ready ? "Nothing to suggest for this one." :
+               "Sign in to YouTube in Settings to see what's next.", 262, 2);
     s_labels_for_info = in->ready;
     s_last_chapter = -2;
 }
@@ -626,16 +639,17 @@ static void build_details(void) {
     if (in->likes > 0) format_count(in->likes, "likes", likes, sizeof likes);
     snprintf(line, sizeof line, "%s%s%s%s%s", in->views ? views : "", age[0] && in->views ? " \xC2\xB7 " : "", age,
              likes[0] ? " \xC2\xB7 " : "", likes);
-    label_make(&s_det_title, s_det_buf, F_HEAD, in->title[0] ? in->title : s_item.title, BOT_W - 28, 3);
-    label_make(&s_det_meta, s_det_buf, F_META, line, BOT_W - 28, 1);
+    float w = DET_W - 2 * DET_PAD;
+    label_make(&s_det_title, s_det_buf, F_TITLE, in->title[0] ? in->title : s_item.title, w, 4);
+    label_make(&s_det_meta, s_det_buf, F_META, line, w, 1);
     snprintf(line, sizeof line, "Soundtrack: %s", in->audio_lang[0] ? in->audio_lang : "the video's own");
-    label_make(&s_det_audio, s_det_buf, F_META, line, BOT_W - 28, 1);
-    label_make(&s_det_ch_head, s_det_buf, F_SMALL, "CHAPTERS", 200, 1);
-    label_make(&s_det_desc_head, s_det_buf, F_SMALL, "DESCRIPTION", 200, 1);
+    label_make(&s_det_audio, s_det_buf, F_META, line, w, 1);
+    label_make(&s_det_ch_head, s_det_buf, F_HEAD, "Chapters", 200, 1);
+    label_make(&s_det_desc_head, s_det_buf, F_HEAD, "Description", 200, 1);
     for (int i = 0; i < in->nchapters && i < 24; i++) {
         fmt_time(in->chapters[i].t, line, sizeof line);
-        label_make(&s_ch_time[i], s_det_buf, F_META, line, 60, 1);
-        label_make(&s_ch_name[i], s_det_buf, F_BODY, in->chapters[i].title, BOT_W - 96, 1);
+        label_make(&s_ch_time[i], s_det_buf, F_HEAD, line, 60, 1);
+        label_make(&s_ch_name[i], s_det_buf, F_HEAD, in->chapters[i].title, w - 66, 1);
     }
     // At most ~700 characters: laying out a long one (often in the system font, for emoji) is slow.
     char desc[720];
@@ -648,14 +662,20 @@ static void build_details(void) {
     } else {
         memcpy(desc, in->description, n + 1);
     }
-    if (!desc[0] || !label_make(&s_det_desc, s_det_buf, F_META, desc, BOT_W - 32, 24)) s_det_desc.valid = false;
-    label_make(&s_det_debug, s_det_buf, F_BODY, "Debug overlay (X)", 200, 1);
-    // Height of everything, for scrolling.
-    float y = CONTENT_Y + 4 + s_det_title.h + 4 + 18 + 18 + 12;
-    if (in->nchapters > 1) y += 20 + (in->nchapters < 24 ? in->nchapters : 24) * 28 + 10;
-    if (s_det_desc.valid) y += 20 + s_det_desc.h + 10;
-    y += 40;
-    s_det_h = y;
+    if (!desc[0] || !label_make(&s_det_desc, s_det_buf, F_META, desc, w, 26)) s_det_desc.valid = false;
+    label_make(&s_det_debug, s_det_buf, F_TITLE, "Playback numbers (X)", 220, 1);
+    // Where things are, for drawing, touching and scrolling.
+    float y = CONTENT_Y + DET_PAD + s_det_title.h + 2 + s_det_meta.h + s_det_audio.h + 8;
+    s_det_ch_y = -1;
+    if (in->nchapters > 1) {
+        s_det_ch_y = y + s_det_ch_head.h + 4;
+        y = s_det_ch_y + (in->nchapters < 24 ? in->nchapters : 24) * CH_ROW + 8;
+    }
+    s_det_desc_y = y;
+    if (s_det_desc.valid) y += s_det_desc_head.h + 4 + s_det_desc.h;
+    s_det_card_h = y + DET_PAD - CONTENT_Y;
+    s_det_debug_y = y + DET_PAD + 8;
+    s_det_h = s_det_debug_y + 40 + 8;
     scroller_set_range(&s_det_scroll, 0, fmaxf(0, s_det_h - BOT_H));
     s_det_built = in->ready;
 }
@@ -685,11 +705,11 @@ static void build_time_labels(void) {
     fmt_time(dur, b, sizeof b);
     label_make(&s_time_l, s_dyn, F_SMALL, a, 80, 1);
     label_make(&s_time_r, s_dyn, F_SMALL, dur > 0 ? b : "--:--", 80, 1);
-    label_make(&s_chapter, s_dyn, F_SMALL, chapter >= 0 ? player_info()->chapters[chapter].title : "", 170, 1);
+    label_make(&s_chapter, s_dyn, F_SMALL, chapter >= 0 ? player_info()->chapters[chapter].title : "", 190, 1);
     const char* msg = st == PL_OPENING ? "Getting the video ready" : st == PL_BUFFERING ? "Loading" : "";
     label_make(&s_state, s_dyn, F_META, msg, 200, 1);
     if (player_switching()) label_make(&s_switching, s_dyn, F_SMALL, s_switch_text[0] ? s_switch_text : "Switching quality", 200, 1);
-    if (st == PL_ERROR) label_make(&s_err, s_dyn, F_HEAD, player_error(), 300, 2);
+    if (st == PL_ERROR) label_make(&s_err, s_dyn, F_TITLE, player_error(), 320, 3);
     if (s_ask_seg >= 0) {
         int c = seg_cat(s_ask_seg);
         label_make(&s_ask, s_dyn, F_SMALL, c >= 0 ? SB_ASK_TEXT[c] : "Skip", 140, 1);
@@ -697,8 +717,8 @@ static void build_time_labels(void) {
     if (s_autoplay_at > 0 && N.count > 0) {
         char t[48];
         snprintf(t, sizeof t, "Up next in %d", count > 0 ? count : 0);
-        label_make(&s_up_label, s_dyn, F_SMALL, t, 200, 1);
-        label_make(&s_up_title, s_dyn, F_HEAD, N.items[0].title, 300, 2);
+        label_make(&s_up_label, s_dyn, F_HEAD, t, 200, 1);
+        label_make(&s_up_title, s_dyn, F_TITLE, N.items[0].title, 320, 2);
     }
 }
 
@@ -814,7 +834,7 @@ static void chapter_step(int dir) {
     }
     seek_now(in->chapters[to].t);
     sfx_play(SFX_MOVE);
-    app_toast(in->chapters[to].title, ui_ic_skip_idx, acc());
+    app_toast(in->chapters[to].title, ui_ic_skip_idx, acc_fill());
     s_last_secs = -1;
 }
 
@@ -826,7 +846,7 @@ static void go_back(void) {
     s_minimized = st == PL_PLAYING || st == PL_BUFFERING || st == PL_PAUSED || st == PL_OPENING;
     if (!s_minimized) player_close();
     s_autoplay_at = -1;
-    app_set_screen(&SCREEN_HOME);
+    app_set_screen(s_from);
 }
 
 static void set_tab(int t) {
@@ -857,36 +877,34 @@ static void act_box(int slot, float* x, float* w) {
     *x = 8 + slot * (*w + 6);
 }
 
-static float chan_y(void) { return CONTENT_Y + 4 + (s_title.valid ? s_title.h : 18) + 6; }
+static float chan_y(void) { return CONTENT_Y + 2 + (s_title.valid ? s_title.h : 17) + 5; }
 
 static int control_at(float x, float y) {
-    if (in_rect(x, y, 4, 4, 44, 36)) return C_BACK;
-    if (in_rect(x, y, TABS_X, TABS_Y - 2, TABS_W, TABS_H + 4)) return C_TAB0 + (int)((x - TABS_X) / (TABS_W / TAB_N));
+    if (in_rect(x, y, 0, 0, BACK_X + BACK_W + 2, BACK_Y + BACK_H + 4)) return C_BACK;
+    if (in_rect(x, y, TABS_X, 0, TABS_W, TABS_Y + TABS_H + 2)) return C_TAB0 + (int)((x - TABS_X) / (TABS_W / TAB_N));
     if (s_tab == TAB_PLAYING) {
-        if (in_rect(x, y, BOT_W - 8 - SUB_W, chan_y() - 2, SUB_W, 28)) return C_SUB;
-        if (in_rect(x, y, BOT_W * 0.5f - 30, CTRL_Y, 60, 52)) return C_PLAY;
-        if (in_rect(x, y, BOT_W * 0.5f - 112, CTRL_Y + 6, 68, 40)) return C_REW;
-        if (in_rect(x, y, BOT_W * 0.5f + 44, CTRL_Y + 6, 68, 40)) return C_FWD;
+        float cx = BOT_W * 0.5f;
+        if (in_rect(x, y, BOT_W - 8 - SUB_W, chan_y() - 2, SUB_W, SUB_H + 2)) return C_SUB;
+        if (in_rect(x, y, cx - 32, PLAY_Y - 25, 64, 50)) return C_PLAY;
+        if (in_rect(x, y, cx - SKIP_DX - SKIP_W, PLAY_Y - SKIP_H * 0.5f, SKIP_W, SKIP_H)) return C_REW;
+        if (in_rect(x, y, cx + SKIP_DX, PLAY_Y - SKIP_H * 0.5f, SKIP_W, SKIP_H)) return C_FWD;
         for (int slot = 0; slot < visible_actions(); slot++) {
             float ax, aw;
             act_box(slot, &ax, &aw);
             if (in_rect(x, y, ax, ACT_Y, aw, ACT_H)) return action_at_slot(slot);
         }
     } else if (s_tab == TAB_DETAILS) {
+        if (!s_det_built || y < CONTENT_Y) return -1;
         float cy = y + s_det_scroll.pos;
-        float base = CONTENT_Y + 4 + s_det_title.h + 4 + 18 + 18 + 12;
         const PlayerInfo* in = player_info();
-        if (in->nchapters > 1) {
-            float top = base + 20;
-            int n = in->nchapters < 24 ? in->nchapters : 24;
-            if (cy >= top && cy < top + n * 28) return C_CHAPTER0 + (int)((cy - top) / 28);
-        }
-        if (cy >= s_det_h - 40 && cy < s_det_h - 6) return C_DEBUG;
+        int n = in->nchapters < 24 ? in->nchapters : 24;
+        if (s_det_ch_y >= 0 && cy >= s_det_ch_y && cy < s_det_ch_y + n * CH_ROW) return C_CHAPTER0 + (int)((cy - s_det_ch_y) / CH_ROW);
+        if (cy >= s_det_debug_y && cy < s_det_debug_y + 40) return C_DEBUG;
     } else {
-        if (in_rect(x, y, 8, CONTENT_Y, BOT_W - 16, 32)) return C_AUTOPLAY;
+        if (in_rect(x, y, 8, CONTENT_Y, BOT_W - 16, AUTO_H)) return C_AUTOPLAY;
         float cy = y + s_next_scroll.pos - NEXT_TOP;
         int i = (int)floorf(cy / NEXT_ROW);
-        if (y > CONTENT_Y + 34 && cy >= 0 && i >= 0 && i < N.count) return C_NEXT0 + i;
+        if (y > CONTENT_Y + AUTO_H + 2 && cy >= 0 && i >= 0 && i < N.count) return C_NEXT0 + i;
     }
     return -1;
 }
@@ -994,6 +1012,8 @@ static int dir_from_input(const Input* in) {
     return dir;
 }
 
+static float sheet_top(int n, float foot);
+
 static void update(const Input* in, float dt) {
     spring_step(&s_play_pop, dt);
     spring_step(&s_sub_pop, dt);
@@ -1035,7 +1055,7 @@ static void update(const Input* in, float dt) {
             s_dsheet = false;
             sfx_play(SFX_CLOSE);
         } else if (in->touch_ended && in->moved < 10) {
-            float top = BOT_H - 30 - DL_N * QROW;
+            float top = sheet_top(DL_N, 20);
             int i = (int)((in->ty - top) / QROW);
             if (in->ty >= top && i >= 0 && i < DL_N) {
                 if (i == s_dpick) dsheet_pick(i);
@@ -1067,7 +1087,7 @@ static void update(const Input* in, float dt) {
             s_qsheet = false;
             sfx_play(SFX_CLOSE);
         } else if (in->touch_ended && in->moved < 10) {
-            float top = BOT_H - 16 - QUALITY_COUNT * QROW;
+            float top = sheet_top(QUALITY_COUNT, 0);
             int i = (int)((in->ty - top) / QROW);
             if (in->ty >= top && i >= 0 && i < QUALITY_COUNT) {
                 if (i == s_qpick) set_quality(QUALITY_ORDER[i]);
@@ -1099,7 +1119,7 @@ static void update(const Input* in, float dt) {
             s_autoplay_at = -1;
             g_config.autoplay = false;
             sfx_play(SFX_CLOSE);
-            app_toast("Autoplay off for now", ui_ic_close_idx, acc());
+            app_toast("Autoplay off for now", ui_ic_close_idx, acc_fill());
             return;
         }
         go_back();
@@ -1189,7 +1209,7 @@ static void update(const Input* in, float dt) {
             if (g_time - s_stall_window > 60) s_stall_window = g_time;
             else if (strcmp(player_info()->quality, "low") != 0) {
                 s_auto_kbps = 1000;  // remembered for the next video too
-                app_toast("Switched to Data saver for smoother playback", ui_ic_settings_idx, TH_CAUTION);
+                app_toast("Switched to Data saver for smoother playback", ui_ic_settings_idx, TH_INK_WARN);
                 snprintf(s_switch_text, sizeof s_switch_text, "Switching to Data saver");
                 player_switch_quality("low");
             }
@@ -1232,7 +1252,7 @@ static void update(const Input* in, float dt) {
 
 // ---- drawing ----------------------------------------------------------------------------------------
 
-static void draw_hints(void) {
+static void draw_hints(bool on_media) {
     char s1[16], s2[16];
     snprintf(s1, sizeof s1, "%d s", g_config.skip_short);
     snprintf(s2, sizeof s2, "%d s", g_config.skip_long);
@@ -1240,49 +1260,38 @@ static void draw_hints(void) {
     Hint h[8];
     int n = 0;
     h[n++] = (Hint){BTN_A, BTN_NONE, paused ? "Play" : "Pause"};
+    h[n++] = (Hint){BTN_B, BTN_NONE, "Back"};
     h[n++] = (Hint){BTN_ZL, BTN_ZR, s1};
     h[n++] = (Hint){BTN_L, BTN_R, s2};
     if (player_info()->nchapters > 1 && s_tab == TAB_PLAYING) h[n++] = (Hint){BTN_DPAD_UD, BTN_NONE, "Chapters"};
     h[n++] = (Hint){BTN_Y, BTN_NONE, player_info()->saved ? "Unsave" : "Later"};
     h[n++] = (Hint){BTN_SELECT, BTN_NONE, "Quality"};
     h[n++] = (Hint){BTN_X, BTN_NONE, "Debug"};
-    h[n++] = (Hint){BTN_B, BTN_NONE, "Home (keeps playing)"};
-    hints_draw(h, n, true);
+    hints_draw(h, n, on_media);
 }
 
-// Audio only: the picture, over a blurred copy of itself, with a small sound meter under it.
-static void draw_art(PlayerState st, float caption_a) {
-    float old = draw_alpha();
-    float bw = TOP_H * 16.0f / 9.0f, bx = (TOP_W - bw) * 0.5f;
-    if (s_art_back.state == THUMB_READY) {
-        draw_set_alpha(old * art_fade(&s_art_back));
-        draw_image(thumb_image(&s_art_back), bx, 0, bw, TOP_H, 1.0f);
-        draw_ambient_light(0, 0, TOP_W, TOP_H, s_art_back.pal, 1.0f, g_config.reduce_motion ? 0.0f : g_time);
-        draw_set_alpha(old);
-    }
-    draw_shadow(ART_X + 4, ART_Y + 8, ART_W - 8, ART_H - 6, 1.0f, 0x99000000u);
-    draw_rrect(ART_X, ART_Y, ART_W, ART_H, TH_RADIUS_LG, TH_BG_RAISED);
-    if (s_art.state == THUMB_READY) draw_image_rounded(thumb_image(&s_art), ART_X, ART_Y, ART_W, ART_H, TH_RADIUS_LG, art_fade(&s_art));
-    else if (s_art.state != THUMB_FAILED) draw_skeleton(ART_X, ART_Y, ART_W, ART_H, TH_RADIUS_LG, g_time);
-    draw_rring(ART_X, ART_Y, ART_W, ART_H, TH_RADIUS_LG, 0x33FFFFFFu, 0x0DFFFFFFu);
-    // Three bars that move while the sound plays, then "Audio only".
-    float total = 3 * 4 + 2 * 3 + 8 + s_art_label.w;
-    float x = floorf(TOP_W * 0.5f - total * 0.5f), cy = ART_Y + ART_H + (TOP_H - ART_Y - ART_H) * 0.5f;
+// Audio only: the picture on the living room's television, and a card that says so, with a small sound meter.
+static void draw_art_picture(void) {
+    if (s_art.state == THUMB_READY) draw_image(thumb_image(&s_art), TV_X, TV_Y, TV_W, TV_H, art_fade(&s_art));
+    else if (s_art.state != THUMB_FAILED) draw_skeleton(TV_X, TV_Y, TV_W, TV_H, 2, g_time);
+}
+
+static void draw_art(PlayerState st) {
+    backdrop_television(draw_art_picture);
+    draw_card(14, 173, TOP_W - 28, 43, 10);
+    label_draw(&s_art_title, 25, 176, TH_INK);
     bool moving = st == PL_PLAYING && !g_config.reduce_motion;
-    if (caption_a <= 0.01f) return;  // the button legend is in its place
-    draw_set_alpha(old * caption_a);
     for (int i = 0; i < 3; i++) {
-        float h = moving ? 4 + 9 * (0.5f + 0.5f * sinf(g_time * (6.0f + i * 2.3f) + i * 1.9f)) : (st == PL_PLAYING ? 9 : 4);
-        draw_rrect(x + i * 7, cy - h * 0.5f, 4, h, 2, acc());
+        float h = moving ? 4 + 8 * (0.5f + 0.5f * sinf(g_time * (6.0f + i * 2.3f) + i * 1.9f)) : (st == PL_PLAYING ? 9 : 4);
+        draw_rrect(25 + i * 6, 203 - h * 0.5f, 4, h, 2, TH_INK_VALUE);
     }
-    label_draw(&s_art_label, x + 3 * 4 + 2 * 3 + 8, cy - s_art_label.h * 0.5f, TH_MEDIA_LABEL_SECONDARY);
-    draw_set_alpha(old);
+    label_draw(&s_art_label, 48, 195, TH_INK_SOFT);
 }
 
 // Ambient mode: a blurred, live copy of the picture lights the space around it on the top screen
 // and spills onto the bottom screen, like a TV's light falling on the wall under it.
 static float s_amb_a;            // fades in when there's a picture to follow, out when there isn't
-static const Thumb* s_amb_src;   // Audio only: the cover picture being followed
+static bool s_amb_art;           // Audio only: the picture has been taken up
 #define SPILL_H 176.0f           // how far down the bottom screen the light reaches
 #define SPILL_REACH 0.6f         // how much of the picture (up from its lower edge) the spill mirrors
 
@@ -1290,16 +1299,13 @@ static const Thumb* s_amb_src;   // Audio only: the cover picture being followed
 static void amb_restart(void) {
     ambient_reset();
     s_amb_a = 0.0f;
-    s_amb_src = NULL;
+    s_amb_art = false;
 }
 
-// Where the picture is on the top screen (Audio only: the blurred cover behind the card).
+// Where the picture is on the top screen.
 static void amb_rect(float* px, float* py, float* pw, float* ph) {
     if (audio_mode()) {
-        *pw = TOP_H * 16.0f / 9.0f;
-        *ph = TOP_H;
-        *px = (TOP_W - *pw) * 0.5f;
-        *py = 0.0f;
+        *px = TV_X, *py = TV_Y, *pw = TV_W, *ph = TV_H;
         return;
     }
     const PlayerInfo* in = player_info();
@@ -1318,12 +1324,10 @@ void player_screen_prerender(void) {
     if (g_config.ambient) {
         C2D_Image img;
         if (audio_mode()) {
-            const Thumb* t = s_art.state == THUMB_READY ? &s_art : s_art_back.state == THUMB_READY ? &s_art_back : NULL;
-            if (t) {
-                img = thumb_image(t);
-                ambient_update(&img, t != s_amb_src);
-                s_amb_src = t;
-                have = true;
+            if (s_art.state == THUMB_READY) {
+                img = thumb_image(&s_art);
+                ambient_update(&img, !s_amb_art);
+                s_amb_art = have = true;
             }
         } else if (player_image(&img)) {
             ambient_update(&img, fresh);
@@ -1333,11 +1337,6 @@ void player_screen_prerender(void) {
     float goal = have && ambient_ready() ? 1.0f : 0.0f;
     s_amb_a += (goal - s_amb_a) * (goal > s_amb_a ? 0.045f : 0.12f);  // in gently, out quickly
     if (s_amb_a < 0.004f) s_amb_a = 0.0f;
-}
-
-static bool bg_dark(void) {
-    u32 c = TH_BG;
-    return (c & 0xFF) * 3 + (c >> 8 & 0xFF) * 6 + (c >> 16 & 0xFF) < 1200;  // luminance under ~120
 }
 
 // Top screen, before the picture: the blur fills the screen behind it, and past its edges the
@@ -1360,7 +1359,7 @@ static void draw_ambient_top(void) {
 }
 
 // Bottom screen, rows y0..y1: the light from the picture's lower part, mirrored down the screen
-// and fading out by SPILL_H. Added as light on dark themes, laid over on light ones.
+// and fading out by SPILL_H, added as light on the table.
 static void draw_spill(float y0, float y1) {
     if (s_amb_a <= 0.0f) return;
     float px, py, pw, ph;
@@ -1368,8 +1367,7 @@ static void draw_spill(float y0, float y1) {
     float ox = (TOP_W - BOT_W) * 0.5f;  // the bottom screen sits under the middle of the top one
     float u0 = (ox - px) / pw, u1 = (ox + BOT_W - px) / pw;
     float vb = (TOP_H - py) / ph;  // the top screen's lower edge, in picture space
-    bool light = bg_dark();
-    float peak = (light ? 0.8f : 0.42f) * s_amb_a;
+    float peak = 0.62f * s_amb_a;
     if (y1 > SPILL_H) y1 = SPILL_H;
     const int n = 4;  // the fade is a curve, drawn in straight pieces
     for (int i = 0; i < n; i++) {
@@ -1378,15 +1376,16 @@ static void draw_spill(float y0, float y1) {
         float t0 = s0 / SPILL_H, t1 = s1 / SPILL_H;
         float f0 = (1.0f - t0) * (1.0f - t0), f1 = (1.0f - t1) * (1.0f - t1);
         ambient_draw(0, s0, BOT_W, s1 - s0, u0, vb - t0 * SPILL_REACH, u1, vb - t1 * SPILL_REACH, 1.0f, peak * f0,
-                     peak * f1, light);
+                     peak * f1, true);
     }
 }
 
-static void draw_switching_pill(void) {
-    float w = s_switching.w + 40;
-    draw_rrect(TOP_W * 0.5f - w * 0.5f, 12, w, 26, 13, 0xB0000000u);
-    draw_spinner(TOP_W * 0.5f - w * 0.5f + 16, 25, 5, g_time, TH_MEDIA_LABEL);
-    label_draw(&s_switching, TOP_W * 0.5f - w * 0.5f + 28, 12 + (26 - s_switching.h) * 0.5f, TH_MEDIA_LABEL);
+// Words over the video, on a dark pill.
+static void draw_media_pill(float cx, float y, const Label* l, bool busy) {
+    float w = l->w + (busy ? 44 : 24);
+    draw_rrect(cx - w * 0.5f, y, w, 28, 14, 0xC0000000u);
+    if (busy) draw_spinner(cx - w * 0.5f + 17, y + 14, 5, g_time, TH_MEDIA);
+    label_draw(l, cx - w * 0.5f + (busy ? 31 : 12), y + (28 - l->h) * 0.5f, TH_MEDIA);
 }
 
 static void draw_top(void) {
@@ -1394,53 +1393,46 @@ static void draw_top(void) {
     PlayerState st = player_state();
     bool art = audio_mode();
     if (!art) draw_ambient_top();
-    bool legend = (st == PL_PAUSED || st == PL_ENDED || g_time < s_chrome_until) && !g_config.stats_nerds;
-    float legend_a = !legend ? 0.0f : (st == PL_PAUSED || st == PL_ENDED) ? 1.0f : fminf(1.0f, (s_chrome_until - g_time) / 0.4f);
-    if (art) draw_art(st, 1.0f - legend_a);
+    if (art) draw_art(st);
     else player_draw(0, 0, TOP_W, TOP_H, draw_alpha());
     bool picture = player_has_picture();
-    float mid_y = art ? ART_Y + ART_H * 0.5f : TOP_H * 0.5f;
-    if (art) {
-        if (st == PL_BUFFERING && player_switching()) {
-            draw_switching_pill();
-        } else if (st == PL_OPENING || st == PL_BUFFERING) {
-            draw_circle(TOP_W * 0.5f, mid_y, 22, 0x88000000u);
-            draw_spinner(TOP_W * 0.5f, mid_y, 9, g_time, TH_MEDIA_LABEL);
-        }
-    } else if (st == PL_OPENING || (st == PL_BUFFERING && !picture)) {
-        draw_spinner(TOP_W * 0.5f, TOP_H * 0.5f - 8, 9, g_time, TH_MEDIA_LABEL_SECONDARY);
-        label_draw_center(&s_state, TOP_W * 0.5f, TOP_H * 0.5f + 12, TH_MEDIA_LABEL_SECONDARY);
-    } else if (st == PL_BUFFERING && player_switching()) {
-        draw_switching_pill();
-    } else if (st == PL_BUFFERING) {
-        draw_circle(TOP_W * 0.5f, TOP_H * 0.5f, 22, 0x88000000u);
-        draw_spinner(TOP_W * 0.5f, TOP_H * 0.5f, 9, g_time, TH_MEDIA_LABEL);
+    float mid_x = art ? TV_X + TV_W * 0.5f : TOP_W * 0.5f, mid_y = art ? TV_Y + TV_H * 0.5f : TOP_H * 0.5f;
+    if (st == PL_BUFFERING && player_switching()) {
+        draw_media_pill(mid_x, art ? TV_Y + 10 : 12, &s_switching, true);
+    } else if (!art && (st == PL_OPENING || (st == PL_BUFFERING && !picture))) {
+        draw_spinner(mid_x, mid_y - 10, 11, g_time, TH_MEDIA_SOFT);
+        label_draw_center(&s_state, mid_x, mid_y + 12, TH_MEDIA_SOFT);
+    } else if (st == PL_OPENING || st == PL_BUFFERING) {
+        draw_circle(mid_x, mid_y, 24, 0x99000000u);
+        draw_spinner(mid_x, mid_y, 10, g_time, TH_MEDIA);
     }
     if (st == PL_ERROR) {
-        draw_rect(0, 0, TOP_W, TOP_H, TH_SCRIM);
-        draw_icon(ui_ic_alert_idx, TOP_W * 0.5f - 14, 70, 28, TH_CAUTION);
-        label_draw_center(&s_err, TOP_W * 0.5f, 108, TH_MEDIA_LABEL);
-        label_draw_center(&s_err_hint, TOP_W * 0.5f, 150, TH_MEDIA_LABEL_SECONDARY);
+        backdrop_fill(true);
+        draw_card(24, 52, TOP_W - 48, 130, TH_R_CARD);
+        draw_circle(TOP_W * 0.5f, 78, 15, TH_INK_WARN);
+        draw_icon(ui_ic_alert_idx, TOP_W * 0.5f - 10, 68, 20, 0xFFFFFFFFu);
+        label_draw_center(&s_err, TOP_W * 0.5f, 100, TH_INK);
+        static const Hint h[] = {{BTN_A, BTN_NONE, "Try again"}, {BTN_B, BTN_NONE, "Back"}};
+        hints_draw(h, 2, false);
         return;
     }
     // A SponsorBlock part this 3DS asks about: a pill in the corner, START skips it.
     if (s_ask_seg >= 0 && s_ask.valid) {
         int c = seg_cat(s_ask_seg);
-        float w = s_ask.w + 70, x = TOP_W - w - 10;
-        draw_rrect(x, 10, w, 26, 13, 0xC0000000u);
-        draw_circle(x + 14, 23, 4, c >= 0 ? SB_COLOR[c] : acc());
-        label_draw(&s_ask, x + 24, 10 + (26 - s_ask.h) * 0.5f, TH_MEDIA_LABEL);
-        draw_rrect(x + w - 44, 15, 38, 16, 8, 0xE6FFFFFFu);
-        label_draw_center(&s_start, x + w - 25, 15 + (16 - s_start.h) * 0.5f, 0xFF000000u);
+        float w = s_ask.w + s_start.w + 54, x = TOP_W - w - 10;
+        draw_card(x, 10, w, 30, 10);
+        draw_circle(x + 15, 25, 5, c >= 0 ? SB_COLOR[c] : acc_fill());
+        label_draw(&s_ask, x + 26, 25 - s_ask.h * 0.5f, TH_INK);
+        key_draw(x + w - s_start.w - 18, 25, &s_start, true);
     }
     // Up next countdown when a video ends.
     if (s_autoplay_at > 0 && N.count > 0) {
         draw_rect(0, 0, TOP_W, TOP_H, 0xA6000000u);
         float k = fminf(1.0f, fmaxf(0.0f, 1.0f - (s_autoplay_at - g_time) / AUTOPLAY_SECS));
-        label_draw_center(&s_up_label, TOP_W * 0.5f, 70, TH_MEDIA_LABEL_SECONDARY);
-        label_draw_center(&s_up_title, TOP_W * 0.5f, 92, TH_MEDIA_LABEL);
-        draw_rrect(TOP_W * 0.5f - 80, 150, 160, 4, 2, 0x40FFFFFFu);
-        draw_rrect(TOP_W * 0.5f - 80, 150, 160 * k, 4, 2, acc());
+        draw_card(24, 66, TOP_W - 48, 104, TH_R_CARD);
+        label_draw_center(&s_up_label, TOP_W * 0.5f, 76, TH_INK_VALUE);
+        label_draw_center(&s_up_title, TOP_W * 0.5f, 98, TH_INK);
+        draw_track(TOP_W * 0.5f - 90, 150, 180, 7, k, acc_fill(), true);
         static const Hint h[] = {{BTN_A, BTN_NONE, "Play now"}, {BTN_B, BTN_NONE, "Cancel"}};
         hints_draw(h, 2, true);
         return;
@@ -1453,56 +1445,43 @@ static void draw_top(void) {
         float old = draw_alpha();
         draw_set_alpha(old * fade);
         if ((picture || art || st == PL_PAUSED) && (st == PL_PAUSED || st == PL_ENDED)) {
-            float cy = art ? mid_y : TOP_H * 0.5f - 8;
-            draw_circle(TOP_W * 0.5f, cy, 26, art ? 0x88000000u : 0x66000000u);
-            draw_icon(st == PL_ENDED ? ui_ic_refresh_idx : ui_ic_play_idx, TOP_W * 0.5f - 12, cy - 12, 24, TH_MEDIA_LABEL);
+            float cy = art ? mid_y : mid_y - 8;
+            draw_round_button(mid_x, cy, 27, FACE_RED, false);
+            draw_icon(st == PL_ENDED ? ui_ic_refresh_idx : ui_ic_play_idx, mid_x - 13, cy - 14, 26, TH_MEDIA);
         }
-        draw_hints();
+        draw_hints(!art);
         draw_set_alpha(old);
     }
     if (g_config.stats_nerds && st != PL_IDLE) {
-        float h = 11 * 14 + 12;
-        draw_rrect(8, 8, TOP_W - 16, h, TH_RADIUS_MD, 0xB8000000u);
-        for (int i = 0; i < 11; i++) label_draw(&s_stats[i], 16, 14 + i * 14, TH_MEDIA_LABEL_SECONDARY);
+        float h = 11 * 16 + 12;
+        draw_rrect(8, 8, TOP_W - 16, h, 10, 0xC0000000u);
+        for (int i = 0; i < 11; i++) label_draw(&s_stats[i], 16, 13 + i * 16, TH_MEDIA_SOFT);
     }
 }
 
-// A round glass button: icon (and a small number beside it, for the skip buttons).
-static void draw_round(float x, float y, float w, float h, int icon, const Label* l, bool pressed, bool icon_first) {
-    draw_glass(x, y, w, h, h * 0.5f, GLASS_REGULAR);
-    if (pressed) draw_rrect(x, y, w, h, h * 0.5f, 0x22FFFFFFu);
-    float total = 18 + (l && l->valid ? 4 + l->w : 0);
-    float ix = x + (w - total) * 0.5f;
-    if (l && l->valid && !icon_first) {
-        label_draw(l, ix, y + (h - l->h) * 0.5f, TH_GLASS_LABEL_SECONDARY);
-        draw_icon(icon, ix + l->w + 4, y + (h - 18) * 0.5f, 18, TH_GLASS_LABEL);
-    } else {
-        draw_icon(icon, ix, y + (h - 18) * 0.5f, 18, TH_GLASS_LABEL);
-        if (l && l->valid) label_draw(l, ix + 22, y + (h - l->h) * 0.5f, TH_GLASS_LABEL_SECONDARY);
-    }
+// A skip button: the arrow, and how many seconds.
+static void draw_skip(float x, int icon, const Label* l, bool pressed, bool icon_first) {
+    float y = PLAY_Y - SKIP_H * 0.5f, sink = draw_button(x, y, SKIP_W, SKIP_H, FACE_CREAM, pressed, 0);
+    float total = 20 + 5 + l->w, ix = x + (SKIP_W - total) * 0.5f, cy = y + (SKIP_H - 3) * 0.5f + sink;
+    draw_icon(icon, icon_first ? ix : ix + l->w + 5, cy - 10, 20, TH_INK);
+    label_draw(l, icon_first ? ix + 25 : ix, cy - l->h * 0.5f, TH_INK);
 }
 
-// An action: icon and label side by side; tinted when on. Pops when pressed.
-static void draw_action(float x, float y, float w, float h, int icon, const Label* l, bool on, bool pressed, float pop) {
-    float s = 1.0f + fmaxf(-0.06f, fminf(0.1f, pop * 0.015f));
-    float sw = w * s, sh = h * s, sx = x - (sw - w) * 0.5f, sy = y - (sh - h) * 0.5f;
-    draw_glass(sx, sy, sw, sh, sh * 0.5f, on ? GLASS_TINTED : GLASS_REGULAR);
-    if (pressed) draw_rrect(sx, sy, sw, sh, sh * 0.5f, 0x22FFFFFFu);
-    u32 c = on ? TH_ON_ACCENT : TH_GLASS_LABEL;
-    float total = 18 + (l && l->valid ? 6 + l->w : 0);
-    float ix = x + (w - total) * 0.5f;
-    draw_icon(icon, ix, y + (h - 18) * 0.5f, 18, c);
-    if (l && l->valid) label_draw(l, ix + 24, y + (h - l->h) * 0.5f, on ? TH_ON_ACCENT : TH_GLASS_LABEL_SECONDARY);
+// An action: its symbol over its name; gold when on. Pops when pressed.
+static void draw_action(float x, float w, int icon, const Label* l, bool on, bool pressed, float pop) {
+    float g = fmaxf(-2.0f, fminf(3.0f, pop * 0.4f));
+    float sink = draw_button(x - g, ACT_Y - g * 0.5f, w + 2 * g, ACT_H + g, FACE_CREAM, pressed, on ? 1 : 0);
+    draw_icon(icon, x + w * 0.5f - 9, ACT_Y + 3 + sink, 18, TH_INK);
+    label_draw_center(l, x + w * 0.5f, ACT_Y + 21 + sink, TH_INK);
 }
 
 static void draw_bar(const PlayerInfo* in, float pos) {
     float dur = in->duration;
     float k = dur > 0 ? fminf(1, fmaxf(0, pos / dur)) : 0;
     float lk = dur > 0 ? fminf(1, fmaxf(0, player_loaded_until() / dur)) : 0;
-    float bh = s_scrubbing ? 6 : 4;
-    float y = BAR_Y - bh * 0.5f;
-    draw_rrect(BAR_X, y, BAR_W, bh, bh * 0.5f, TH_FILL_2);
-    if (lk > k) draw_rrect(BAR_X, y, BAR_W * lk, bh, bh * 0.5f, TH_FILL_1);
+    float bh = s_scrubbing ? 10 : 8, y = BAR_Y - bh * 0.5f;
+    draw_rrect(BAR_X, y, BAR_W, bh, bh * 0.5f, 0x48DCF0FFu);
+    if (lk > k) draw_rrect(BAR_X, y, fmaxf(bh, BAR_W * lk), bh, bh * 0.5f, 0x50DCF0FFu);
     if (k > 0) draw_rrect(BAR_X, y, fmaxf(bh, BAR_W * k), bh, bh * 0.5f, acc());
     if (dur > 0) {
         // SponsorBlock parts this 3DS looks for, in their colours; then a gap where each chapter starts.
@@ -1511,52 +1490,44 @@ static void draw_bar(const PlayerInfo* in, float pos) {
             float a = BAR_X + BAR_W * fminf(1, in->skips[i].a / dur), b = BAR_X + BAR_W * fminf(1, in->skips[i].b / dur);
             if (b - a < 2) b = a + 2;
             int c = seg_cat(i);
-            draw_rect(a, y, b - a, bh, c >= 0 ? SB_COLOR[c] : acc());
+            draw_rect(a, y + 2, b - a, bh - 4, c >= 0 ? SB_COLOR[c] : acc());
         }
         for (int i = 1; i < in->nchapters; i++) {
             float cx = BAR_X + BAR_W * fminf(1, in->chapters[i].t / dur);
-            draw_rect(cx - 1, y - 1, 2, bh + 2, TH_BG);
+            draw_rect(cx - 1, y, 2, bh, 0xFF141C28u);
         }
     }
-    float kr = s_scrubbing ? 8 : 6;
-    draw_shadow(BAR_X + BAR_W * k - kr, BAR_Y - kr + 1, 2 * kr, 2 * kr, 0.2f, 0x55000000u);
-    draw_circle(BAR_X + BAR_W * k, BAR_Y, kr, TH_KNOB);
-    label_draw(&s_time_l, BAR_X, BAR_Y + 9, TH_LABEL_SECONDARY);
-    label_draw_right(&s_time_r, BAR_X + BAR_W, BAR_Y + 9, TH_LABEL_SECONDARY);
-    if (s_chapter.valid && s_chapter.w > 0) label_draw_center(&s_chapter, BOT_W * 0.5f, BAR_Y + 9, acc());
+    float kr = s_scrubbing ? 11 : 9, kx = BAR_X + BAR_W * k;
+    draw_shadow(kx - kr + 1, BAR_Y - kr + 3, 2 * kr - 2, 2 * kr - 2, 0.25f, 0x90000000u);
+    draw_circle(kx, BAR_Y, kr, 0xFFFFFFFFu);
+    draw_circle(kx, BAR_Y, kr - 4.5f, acc_fill());
+    label_draw_light(&s_time_l, BAR_X, BAR_Y + 9, TH_LIGHT);
+    label_draw_light(&s_time_r, BAR_X + BAR_W - s_time_r.w, BAR_Y + 9, TH_LIGHT);
+    if (s_chapter.valid && s_chapter.w > 0) label_draw_light_center(&s_chapter, BOT_W * 0.5f, BAR_Y + 6, TH_GOLD);
 }
 
 static void draw_playing(float ox) {
     const PlayerInfo* in = player_info();
     PlayerState st = player_state();
-    label_draw(&s_title, 14 + ox, CONTENT_Y + 4, TH_LABEL);
+    label_draw_light(&s_title, 14 + ox, CONTENT_Y + 2, TH_LIGHT);
     // The channel, and Subscribe beside it.
     float cy = chan_y();
-    label_draw(&s_chan, 14 + ox, cy, TH_LABEL_SECONDARY);
-    if (s_meta.valid) label_draw(&s_meta, 14 + ox, cy + s_chan.h, TH_LABEL_TERTIARY);
-    float pop = 1.0f + fmaxf(-0.06f, fminf(0.12f, s_sub_pop.x * 0.015f));
-    float sw = SUB_W * pop, shh = 26 * pop, sx = BOT_W - 8 - SUB_W - (sw - SUB_W) * 0.5f, sy = cy - 1 - (shh - 26) * 0.5f;
-    if (in->subscribed) draw_glass(sx, sy, sw, shh, shh * 0.5f, GLASS_REGULAR);
-    else draw_rrect(sx, sy, sw, shh, shh * 0.5f, acc_fill());
-    if (s_press == C_SUB) draw_rrect(sx, sy, sw, shh, shh * 0.5f, 0x22FFFFFFu);
-    label_draw_center(&s_sub, BOT_W - 8 - SUB_W * 0.5f + ox, cy - 1 + (26 - s_sub.h) * 0.5f,
-                      in->subscribed ? TH_GLASS_LABEL_SECONDARY : TH_ON_ACCENT);
+    label_draw_light(&s_chan, 14 + ox, cy, TH_LIGHT_SOFT);
+    if (s_meta.valid) label_draw_light(&s_meta, 14 + ox, cy + s_chan.h - 1, TH_LIGHT_FAINT);
+    float g = fmaxf(-2.0f, fminf(3.0f, s_sub_pop.x * 0.4f));
+    button_draw(BOT_W - 8 - SUB_W - g + ox, cy - 1 - g * 0.5f, SUB_W + 2 * g, SUB_H + g, in->subscribed ? FACE_CREAM : FACE_RED, &s_sub, NULL,
+                s_press == C_SUB, 0);
 
     draw_bar(in, s_scrubbing ? s_scrub_t : s_seek_target >= 0 ? s_seek_target : player_position());
 
-    // Transport
-    float cx = BOT_W * 0.5f + ox;
-    float pp = 1.0f + fmaxf(-0.1f, fminf(0.15f, s_play_pop.x * 0.02f));
-    float r = 24 * pp;
-    draw_shadow(cx - r, CTRL_Y + 26 - r, 2 * r, 2 * r, 0.6f, 0x66000000u);
-    draw_glass(cx - r, CTRL_Y + 26 - r, 2 * r, 2 * r, r, GLASS_TINTED);
+    float cx = BOT_W * 0.5f + ox, r = PLAY_R * (1.0f + fmaxf(-0.1f, fminf(0.12f, s_play_pop.x * 0.02f)));
+    float sink = draw_round_button(cx, PLAY_Y, r, FACE_RED, s_press == C_PLAY);
     bool playing = st == PL_PLAYING || st == PL_BUFFERING || st == PL_OPENING;
     int icon = st == PL_ENDED ? ui_ic_refresh_idx : playing ? ui_ic_pause_idx : ui_ic_play_idx;
-    draw_icon(icon, cx - 12, CTRL_Y + 14, 24, TH_ON_ACCENT);
-    draw_round(cx - 112, CTRL_Y + 8, 68, 36, ui_ic_rewind_idx, &s_rew, s_press == C_REW, true);
-    draw_round(cx + 44, CTRL_Y + 8, 68, 36, ui_ic_forward_idx, &s_fwd, s_press == C_FWD, false);
+    draw_icon(icon, cx - 12, PLAY_Y - 12 + sink, 24, 0xFFFFFFFFu);
+    draw_skip(cx - SKIP_DX - SKIP_W, ui_ic_rewind_idx, &s_rew, s_press == C_REW, true);
+    draw_skip(cx + SKIP_DX, ui_ic_forward_idx, &s_fwd, s_press == C_FWD, false);
 
-    // Actions
     bool liked = strcmp(in->like, "LIKE") == 0;
     char dq[8];
     bool downloaded = in->offline || offline_find(in->id, dq, sizeof dq);
@@ -1568,57 +1539,53 @@ static void draw_playing(float ox) {
         int a = action_at_slot(slot);
         float ax, aw;
         act_box(slot, &ax, &aw);
-        draw_action(ax + ox, ACT_Y, aw, ACT_H, icons[a], &s_act[a], on[a], s_press == a, s_act_pop[a].x);
+        draw_action(ax + ox, aw, icons[a], &s_act[a], on[a], s_press == a, s_act_pop[a].x);
     }
-}
-
-static void draw_switch(float x, float y, bool on) {
-    draw_rrect(x, y, 36, 22, 11, on ? TH_TOGGLE_ON : TH_FILL_1);
-    draw_circle(on ? x + 25 : x + 11, y + 11, 9, TH_KNOB);
 }
 
 static void draw_details(float ox) {
     const PlayerInfo* in = player_info();
-    float y = CONTENT_Y + 4 - s_det_scroll.pos;
-    label_draw(&s_det_title, 14 + ox, y, TH_LABEL);
-    y += s_det_title.h + 4;
-    label_draw(&s_det_meta, 14 + ox, y, TH_LABEL_SECONDARY);
-    y += 18;
-    label_draw(&s_det_audio, 14 + ox, y, TH_LABEL_TERTIARY);
-    y += 18 + 12;
-    if (in->nchapters > 1) {
-        label_draw(&s_det_ch_head, 14 + ox, y, TH_LABEL_TERTIARY);
-        y += 20;
+    if (!s_det_built) {
+        draw_spinner(BOT_W * 0.5f, 130, 10, g_time, TH_LIGHT_SOFT);
+        return;
+    }
+    float o = -s_det_scroll.pos, x = DET_X + DET_PAD + ox, y = CONTENT_Y + DET_PAD + o;
+    draw_card(DET_X + ox, CONTENT_Y + o, DET_W, s_det_card_h, TH_R_CARD);
+    label_draw(&s_det_title, x, y, TH_INK);
+    y += s_det_title.h + 2;
+    label_draw(&s_det_meta, x, y, TH_INK_SOFT);
+    label_draw(&s_det_audio, x, y + s_det_meta.h, TH_INK_SOFT);
+    if (s_det_ch_y >= 0) {
+        y = s_det_ch_y + o;
+        label_draw(&s_det_ch_head, x, y - s_det_ch_head.h - 4, TH_INK_VALUE);
         int cur = player_chapter_at(player_position());
         int n = in->nchapters < 24 ? in->nchapters : 24;
-        for (int i = 0; i < n; i++, y += 28) {
-            if (y < CONTENT_Y - 28 || y > BOT_H) continue;
-            if (i == cur) draw_rrect(8 + ox, y, BOT_W - 16, 26, 9, TH_FILL_SELECTED);
-            if (s_press == C_CHAPTER0 + i) draw_rrect(8 + ox, y, BOT_W - 16, 26, 9, 0x22FFFFFFu);
-            label_draw(&s_ch_time[i], 16 + ox, y + (26 - s_ch_time[i].h) * 0.5f, i == cur ? acc() : TH_LABEL_TERTIARY);
-            label_draw(&s_ch_name[i], 70 + ox, y + (26 - s_ch_name[i].h) * 0.5f, TH_LABEL);
+        for (int i = 0; i < n; i++, y += CH_ROW) {
+            if (y < CONTENT_Y - CH_ROW || y > BOT_H) continue;
+            bool lit = i == cur || s_press == C_CHAPTER0 + i;
+            if (lit) draw_row(DET_X + 6 + ox, y + 1, DET_W - 12, CH_ROW - 2, 1);
+            label_draw(&s_ch_time[i], x, y + (CH_ROW - s_ch_time[i].h) * 0.5f, lit ? TH_INK : TH_INK_VALUE);
+            label_draw(&s_ch_name[i], x + 58, y + (CH_ROW - s_ch_name[i].h) * 0.5f, TH_INK);
         }
-        y += 10;
     }
     if (s_det_desc.valid) {
-        label_draw(&s_det_desc_head, 14 + ox, y, TH_LABEL_TERTIARY);
-        y += 20;
-        label_draw(&s_det_desc, 16 + ox, y, TH_LABEL_SECONDARY);
-        y += s_det_desc.h + 10;
+        label_draw(&s_det_desc_head, x, s_det_desc_y + o, TH_INK_VALUE);
+        label_draw(&s_det_desc, x, s_det_desc_y + s_det_desc_head.h + 4 + o, TH_INK);
     }
-    draw_rrect(8 + ox, y, BOT_W - 16, 34, 12, TH_BG_RAISED);
-    label_draw(&s_det_debug, 18 + ox, y + (34 - s_det_debug.h) * 0.5f, TH_LABEL);
-    draw_switch(BOT_W - 52 + ox, y + 6, g_config.stats_nerds);
+    y = s_det_debug_y + o;
+    draw_row(DET_X + ox, y, DET_W, 40, 0);
+    label_draw(&s_det_debug, x + 2, y + (40 - s_det_debug.h) * 0.5f, TH_INK);
+    draw_toggle(DET_X + DET_W - 12 - TOGGLE_W + ox, y + 8, g_config.stats_nerds ? 1 : 0);
+    draw_scrollbar(BOT_W - 8, CONTENT_Y + 2, BOT_H - CONTENT_Y - 10, s_det_h - CONTENT_Y, s_det_scroll.pos);
 }
 
 static void draw_autoplay_row(float ox) {
-    // A solid band behind it, with a soft edge: the list scrolls underneath.
-    backdrop_part(false, 0, CONTENT_Y - 6, BOT_W, 32 + 10, 1, 1);
-    backdrop_part(false, 0, CONTENT_Y + 36, BOT_W, 8, 1, 0);
-    draw_rrect(8 + ox, CONTENT_Y, BOT_W - 16, 32, 12, TH_BG_RAISED);
-    label_draw(&s_next_head, 18 + ox, CONTENT_Y + 3, TH_LABEL);
-    label_draw(&s_next_auto, 18 + ox, CONTENT_Y + 3 + s_next_head.h - 2, TH_LABEL_TERTIARY);
-    draw_switch(BOT_W - 52 + ox, CONTENT_Y + 5, g_config.autoplay);
+    // The table again behind it: the list scrolls underneath.
+    backdrop_part(false, 0, CONTENT_Y - 6, BOT_W, AUTO_H + 8, 1, 1);
+    backdrop_part(false, 0, CONTENT_Y + AUTO_H + 2, BOT_W, 7, 1, 0);
+    draw_row(8 + ox, CONTENT_Y, DET_W, AUTO_H, 0);
+    label_draw(&s_next_head, 20 + ox, CONTENT_Y + (AUTO_H - s_next_head.h) * 0.5f, TH_INK);
+    draw_toggle(8 + DET_W - 12 - TOGGLE_W + ox, CONTENT_Y + 7, g_config.autoplay ? 1 : 0);
 }
 
 static void draw_next(float ox) {
@@ -1627,41 +1594,76 @@ static void draw_next(float ox) {
         if (N.loading || !N.loaded) {
             for (int i = 0; i < 2; i++) {
                 float ry = NEXT_TOP + i * NEXT_ROW;
-                draw_skeleton(12 + ox, ry + 4, NEXT_THUMB_W, NEXT_THUMB_H, TH_RADIUS_SM, g_time);
-                draw_skeleton(118 + ox, ry + 8, 170, 10, 5, g_time + 0.1f);
-                draw_skeleton(118 + ox, ry + 26, 110, 8, 4, g_time + 0.2f);
+                draw_chip(8 + ox, ry, DET_W, NEXT_BOX, TH_R_ROW);
+                draw_skeleton(12 + ox, ry + 4, NEXT_THUMB_W, NEXT_THUMB_H, 5, g_time);
+                draw_skeleton(116 + ox, ry + 9, 168, 11, 5, g_time + 0.1f);
+                draw_skeleton(116 + ox, ry + 27, 112, 9, 4, g_time + 0.2f);
             }
         } else {
-            label_draw_center(&s_next_empty, BOT_W * 0.5f + ox, 130, TH_LABEL_SECONDARY);
+            draw_card(12 + ox, NEXT_TOP + 6, BOT_W - 24, 64, TH_R_CARD);
+            label_draw_center(&s_next_empty, BOT_W * 0.5f + ox, NEXT_TOP + 38 - s_next_empty.h * 0.5f, TH_INK);
         }
         return;
     }
     float base = NEXT_TOP - s_next_scroll.pos;
     float old = draw_alpha();
-    draw_rrect(6 + ox, base + N.hl.x, BOT_W - 12, NEXT_ROW - 2, TH_RADIUS_MD + 2, TH_FILL_SELECTED);
     for (int i = 0; i < N.count; i++) {
         float y = base + i * NEXT_ROW;
-        if (y + NEXT_ROW < CONTENT_Y + 34 || y > BOT_H) continue;
+        if (y + NEXT_ROW < CONTENT_Y + AUTO_H || y > BOT_H) continue;
         float a = fminf(1.0f, fmaxf(0.0f, (g_time - N.born - i * 0.035f) / 0.24f));
         draw_set_alpha(old * a);
         float ry = g_config.reduce_motion ? y : y + (1 - ease_bezier(TH_EASE_ENTER, a)) * 10;
+        draw_row(8 + ox, ry, DET_W, NEXT_BOX, fmaxf(0.0f, 1.0f - fabsf(N.hl.x / NEXT_ROW - (float)i)));
         const Thumb* t = &N.thumb[i];
-        if (t->state == THUMB_READY) draw_image_rounded(thumb_image(t), 12 + ox, ry + 4, NEXT_THUMB_W, NEXT_THUMB_H, TH_RADIUS_SM, 1);
-        else draw_skeleton(12 + ox, ry + 4, NEXT_THUMB_W, NEXT_THUMB_H, TH_RADIUS_SM, g_time);
-        label_draw(&N.title[i], 118 + ox, ry + 4, TH_LABEL);
-        label_draw(&N.meta[i], 118 + ox, ry + 6 + N.title[i].h, TH_LABEL_SECONDARY);
+        if (t->state == THUMB_READY) draw_image_rounded(thumb_image(t), 12 + ox, ry + 4, NEXT_THUMB_W, NEXT_THUMB_H, 5, 1);
+        else draw_skeleton(12 + ox, ry + 4, NEXT_THUMB_W, NEXT_THUMB_H, 5, g_time);
+        if (N.length[i].valid) length_badge(&N.length[i], 12 + NEXT_THUMB_W - 4 + ox, ry + 4 + NEXT_THUMB_H - 4);
+        float top = ry + (NEXT_BOX - N.title[i].h - N.meta[i].h - 2) * 0.5f;
+        label_draw(&N.title[i], 116 + ox, top, TH_INK);
+        label_draw(&N.meta[i], 116 + ox, top + N.title[i].h + 2, TH_INK_SOFT);
     }
     draw_set_alpha(old);
     draw_autoplay_row(ox);
+    float y0 = CONTENT_Y + AUTO_H + 6, h = BOT_H - y0 - 6;
+    draw_scrollbar(BOT_W - 8, y0, h, h + s_next_scroll.max, s_next_scroll.pos);
+}
+
+// A sheet of choices: n rows, the picked one gold.
+static float sheet_top(int n, float foot) { return BOT_H - 14 - foot - n * QROW; }
+
+static void draw_sheet(float shown, int n, float foot, const Label* title, const Label* name, const Label* note, float hl, int now, const Label* below) {
+    float a = fminf(1.0f, fmaxf(0.0f, shown));
+    if (a <= 0.01f) return;
+    float old = draw_alpha();
+    draw_set_alpha(old * a);
+    draw_rect(0, 0, BOT_W, BOT_H, TH_SCRIM);
+    float top = sheet_top(n, foot) + (1.0f - a) * 20.0f;
+    draw_card(10, top - 30, BOT_W - 20, n * QROW + 36 + foot, TH_R_CARD);
+    label_draw(title, 24, top - 26, TH_INK);
+    for (int i = 0; i < n; i++) {
+        float y = top + i * QROW, lit = fmaxf(0.0f, 1.0f - fabsf(hl - (float)i)), cy = y + (QROW - 2) * 0.5f;
+        if (lit > 0.02f) {
+            draw_set_alpha(old * a * lit);
+            draw_row(16, y, BOT_W - 32, QROW - 2, 1);
+            draw_set_alpha(old * a);
+        }
+        label_draw(&name[i], 28, cy - name[i].h * 0.5f, TH_INK);
+        label_draw_right(&note[i], BOT_W - (now >= -1 ? 52 : 28), cy - note[i].h * 0.5f, TH_INK_SOFT);
+        if (i == now) {
+            draw_circle(BOT_W - 36, cy, 8, TH_INK_GOOD);
+            draw_icon(ui_ic_check_idx, BOT_W - 42, cy - 6, 12, 0xFFFFFFFFu);
+        }
+    }
+    if (below) label_draw(below, 28, top + n * QROW + 1, TH_INK_SOFT);
+    draw_set_alpha(old);
 }
 
 static void draw_bottom(void) {
     backdrop_fill(false);
-    draw_shadow(-40, -60, 220, 140, 2.0f, col_fade(acc_fill(), 0.16f));  // a soft glow, like Settings
     draw_spill(0, BOT_H);
     // The tab's content slides in a little from the side it came from.
     float f = fminf(1.0f, fmaxf(0.0f, s_tab_fade.x));
-    float ox = g_config.reduce_motion ? 0 : (1.0f - f) * 14.0f * (s_tab_lens.v >= 0 ? 1 : -1);
+    float ox = g_config.reduce_motion ? 0 : floorf((1.0f - f) * 14.0f * (s_tab_lens.v >= 0 ? 1 : -1));
     float old = draw_alpha();
     draw_set_alpha(old * (0.35f + 0.65f * f));
     if (s_tab == TAB_PLAYING) draw_playing(ox);
@@ -1669,66 +1671,26 @@ static void draw_bottom(void) {
     else draw_next(ox);
     draw_set_alpha(old);
 
-    // Header over the content: back, and the tabs with a lens that travels between them.
-    backdrop_part(false, 0, 0, BOT_W, CONTENT_Y - 6, 1, 1);
-    backdrop_part(false, 0, CONTENT_Y - 6, BOT_W, 8, 1, 0);
-    draw_spill(0, CONTENT_Y - 6);  // the same light again over the header band (it covers what scrolls under it)
-    draw_glass(8, 8, 36, 28, 14, GLASS_REGULAR);
-    draw_icon(ui_ic_back_idx, 16, 12, 20, TH_GLASS_LABEL);
-    if (s_press == C_BACK) draw_rrect(8, 8, 36, 28, 14, 0x22FFFFFFu);
-    draw_glass(TABS_X, TABS_Y, TABS_W, TABS_H, TABS_H * 0.5f, GLASS_REGULAR);
+    // The header over the content: Back, and the tabs: cream, the one you're in red.
+    if (s_tab != TAB_PLAYING) {  // (nothing scrolls there)
+        backdrop_part(false, 0, 0, BOT_W, CONTENT_Y - 4, 1, 1);
+        draw_spill(0, CONTENT_Y - 4);  // the same light again over what scrolls under the header
+        backdrop_part(false, 0, CONTENT_Y - 4, BOT_W, 4, 0.8f, 0);
+    }
+    back_button(s_press == C_BACK);
     float tw = TABS_W / TAB_N;
-    float lx = TABS_X + 2 + s_tab_lens.x * tw;
-    draw_rrect_vgrad(lx, TABS_Y + 2, tw - 4, TABS_H - 4, (TABS_H - 4) * 0.5f, 0x30FFFFFFu, 0x18FFFFFFu);
-    draw_rring(lx, TABS_Y + 2, tw - 4, TABS_H - 4, (TABS_H - 4) * 0.5f, 0x55FFFFFFu, 0x14FFFFFFu);
     for (int i = 0; i < TAB_N; i++) {
-        float near = 1.0f - fminf(fabsf(s_tab_lens.x - i), 1.0f);
-        label_draw_center(&s_tab_label[i], TABS_X + tw * (i + 0.5f), TABS_Y + (TABS_H - s_tab_label[i].h) * 0.5f,
-                          col_mix(TH_GLASS_LABEL_SECONDARY, TH_GLASS_LABEL, near));
-    }
-    if (s_qsheet || s_qshow.x > 0.02f) {
-        float a = fminf(1.0f, fmaxf(0.0f, s_qshow.x));
-        if (!s_qsheet) a = 0;  // closed: gone at once
-        if (a > 0.01f) {
-            float old2 = draw_alpha();
-            draw_set_alpha(old2 * a);
-            draw_rect(0, 0, BOT_W, BOT_H, TH_SCRIM);
-            float top = BOT_H - 16 - QUALITY_COUNT * QROW;
-            float sy = (1.0f - a) * 20.0f;
-            draw_glass(10, top - 34 + sy, BOT_W - 20, QUALITY_COUNT * QROW + 42, TH_RADIUS_LG, GLASS_THICK);
-            label_draw(&s_qtitle, 24, top - 28 + sy, TH_GLASS_LABEL);
-            draw_rrect(16, top + s_qhl.x * QROW + sy, BOT_W - 32, QROW - 2, 10, TH_FILL_SELECTED);
-            for (int q = 0; q < QUALITY_COUNT; q++) {  // q: a row (QUALITY_ORDER)
-                float y = top + q * QROW + sy;
-                label_draw(&s_qname[q], 28, y + (QROW - 2 - s_qname[q].h) * 0.5f, TH_GLASS_LABEL);
-                label_draw_right(&s_qnote[q], BOT_W - 50, y + (QROW - 2 - s_qnote[q].h) * 0.5f, TH_GLASS_LABEL_SECONDARY);
-                if (QUALITY_ORDER[q] == g_config.quality) draw_icon(ui_ic_check_idx, BOT_W - 44, y + (QROW - 18) * 0.5f, 16, acc());
-            }
-            draw_set_alpha(old2);
+        float near = 1.0f - fminf(fabsf(s_tab_lens.x - i), 1.0f), x = TABS_X + i * tw + 1;
+        draw_button(x, TABS_Y, tw - 2, TABS_H, FACE_CREAM, s_press == C_TAB0 + i, 0);
+        if (near > 0.01f) {
+            draw_set_alpha(old * near);
+            draw_button(x, TABS_Y, tw - 2, TABS_H, FACE_RED, true, 0);
+            draw_set_alpha(old);
         }
+        label_draw_center(&s_tab_label[i], x + tw * 0.5f - 1, TABS_Y + (TABS_H - 3 - s_tab_label[i].h) * 0.5f + 2 * near, col_mix(TH_INK, 0xFFFFFFFFu, near));
     }
-    if (s_dsheet || s_dshow.x > 0.02f) {
-        float a = fminf(1.0f, fmaxf(0.0f, s_dshow.x));
-        if (!s_dsheet) a = 0;
-        if (a > 0.01f) {
-            float old2 = draw_alpha();
-            draw_set_alpha(old2 * a);
-            draw_rect(0, 0, BOT_W, BOT_H, TH_SCRIM);
-            float top = BOT_H - 30 - DL_N * QROW;
-            float sy = (1.0f - a) * 20.0f;
-            draw_glass(10, top - 34 + sy, BOT_W - 20, DL_N * QROW + 58, TH_RADIUS_LG, GLASS_THICK);
-            label_draw(&s_dtitle, 24, top - 28 + sy, TH_GLASS_LABEL);
-            draw_rrect(16, top + s_dhl.x * QROW + sy, BOT_W - 32, QROW - 2, 10, TH_FILL_SELECTED);
-            for (int i = 0; i < DL_N; i++) {
-                float y = top + i * QROW + sy;
-                label_draw(&s_dname[i], 28, y + (QROW - 2 - s_dname[i].h) * 0.5f, TH_GLASS_LABEL);
-                label_draw_right(&s_dnote[i], BOT_W - 28, y + (QROW - 2 - s_dnote[i].h) * 0.5f, TH_GLASS_LABEL_SECONDARY);
-            }
-            label_draw(&s_dspace, 28, top + DL_N * QROW + 4 + sy, TH_GLASS_LABEL_SECONDARY);
-            draw_set_alpha(old2);
-        }
-    }
-    if (N.count > 0 && s_tab != TAB_NEXT) draw_circle(TABS_X + tw * 2.5f + s_tab_label[2].w * 0.5f + 6, TABS_Y + 8, 2.5f, acc());
+    if (s_qsheet) draw_sheet(s_qshow.x, QUALITY_COUNT, 0, &s_qtitle, s_qname, s_qnote, s_qhl.x, quality_position(g_config.quality), NULL);
+    if (s_dsheet) draw_sheet(s_dshow.x, DL_N, 20, &s_dtitle, s_dname, s_dnote, s_dhl.x, -2, &s_dspace);
     if (s_dim > 0.004f) draw_rect(0, 0, BOT_W, BOT_H, (u32)(s_dim * DIM_ALPHA) << 24);
 }
 
@@ -1747,6 +1709,7 @@ bool player_mini_active(void) {
 void player_mini_open(void) {
     if (!player_mini_active()) return;
     s_minimized = false;
+    s_from = app_current_screen() == &SCREEN_TITLE ? &SCREEN_TITLE : &SCREEN_HOME;
     sfx_play(SFX_OPEN);
     app_set_screen(&SCREEN_PLAYER);
 }
@@ -1765,24 +1728,27 @@ void player_mini_toggle(void) {
     sfx_play(player_state() == PL_PAUSED ? SFX_OFF : SFX_ON);
 }
 
-// The video in a corner of the top screen (drawing it every frame also keeps the decoder going).
+// The video in a corner of the top screen, where it covers no words (drawing it every frame also keeps the
+// decoder going).
 void player_mini_draw_top(void) {
     if (!player_mini_active()) return;
-    float w = 128, h = 72, x = TOP_W - w - 10, y = 10;
-    draw_shadow(x, y + 3, w, h, 0.5f, 0xA0000000u);
+    const Screen* on = app_current_screen();
+    float w = 112, h = 63, x = TOP_W - w - 10, y = 10;
+    if (on == &SCREEN_TITLE) x = 12, y = TOP_H - h - 12;
+    else if (on != &SCREEN_HOME) x = TOP_W - w - 28, y = 204 - h;
+    draw_card(x - 4, y - 4, w + 8, h + 8, 8);
     draw_rect(x, y, w, h, 0xFF000000u);
     if (audio_mode()) {
         if (s_art.state == THUMB_READY) draw_image(thumb_image(&s_art), x, y, w, h, 1.0f);
     } else {
         player_draw(x, y, w, h, draw_alpha());
     }
-    draw_rring(x - 1, y - 1, w + 2, h + 2, 6, 0x66FFFFFFu, 0x22FFFFFFu);
     if (player_state() == PL_PAUSED) {
-        draw_circle(x + w * 0.5f, y + h * 0.5f, 13, 0x88000000u);
-        draw_icon(ui_ic_pause_idx, x + w * 0.5f - 8, y + h * 0.5f - 8, 16, TH_MEDIA_LABEL);
+        draw_round_button(x + w * 0.5f, y + h * 0.5f, 13, FACE_RED, false);
+        draw_icon(ui_ic_pause_idx, x + w * 0.5f - 7, y + h * 0.5f - 7, 14, TH_MEDIA);
     }
     float dur = player_info()->duration;
-    if (dur > 0) draw_rect(x, y + h - 2, w * fminf(1.0f, player_position() / dur), 2, acc());
+    if (dur > 0) draw_track(x + 5, y + h - 8, w - 10, 4, player_position() / dur, acc(), false);
 }
 
 #define MINI_H 40.0f
@@ -1796,20 +1762,18 @@ void player_mini_draw_bottom(float y) {
         snprintf(shown, sizeof shown, "%s", s_item.id);
         C2D_TextBufClear(s_mini_buf);
         const PlayerInfo* in = player_info();
-        label_make(&s_mini_title, s_mini_buf, F_BODY, in->title[0] ? in->title : s_item.title, BOT_W - 120, 1);
-        label_make(&s_mini_sub, s_mini_buf, F_SMALL, "Now playing \xC2\xB7 tap to open", BOT_W - 120, 1);
+        label_make(&s_mini_title, s_mini_buf, F_HEAD, in->title[0] ? in->title : s_item.title, BOT_W - 120, 1);
+        label_make(&s_mini_sub, s_mini_buf, F_SMALL, "Playing. Tap to open", BOT_W - 120, 1);
     }
-    draw_shadow(8, y + 2, BOT_W - 16, MINI_H, 0.4f, 0x80000000u);
-    draw_glass(8, y, BOT_W - 16, MINI_H, MINI_H * 0.5f, GLASS_THICK);
+    draw_card(8, y, BOT_W - 16, MINI_H, 10);
     bool paused = player_state() == PL_PAUSED;
-    draw_circle(30, y + MINI_H * 0.5f, 14, acc_fill());
-    draw_icon(paused ? ui_ic_play_idx : ui_ic_pause_idx, 22, y + MINI_H * 0.5f - 8, 16, TH_ON_ACCENT);
-    label_draw(&s_mini_title, 52, y + 4, TH_GLASS_LABEL);
-    label_draw(&s_mini_sub, 52, y + 6 + s_mini_title.h, TH_GLASS_LABEL_SECONDARY);
-    draw_circle(BOT_W - 30, y + MINI_H * 0.5f, 13, TH_FILL_2);
-    draw_icon(ui_ic_close_idx, BOT_W - 38, y + MINI_H * 0.5f - 8, 16, TH_GLASS_LABEL);
+    draw_round_button(30, y + MINI_H * 0.5f - 1, 13, FACE_RED, false);
+    draw_icon(paused ? ui_ic_play_idx : ui_ic_pause_idx, 23, y + MINI_H * 0.5f - 8, 14, 0xFFFFFFFFu);
+    label_draw(&s_mini_title, 52, y + 3, TH_INK);
+    label_draw(&s_mini_sub, 52, y + 3 + s_mini_title.h - 1, TH_INK_SOFT);
+    draw_icon(ui_ic_close_idx, BOT_W - 38, y + MINI_H * 0.5f - 9, 18, TH_INK_SOFT);
     float dur = player_info()->duration;
-    if (dur > 0) draw_rect(26, y + MINI_H - 3, (BOT_W - 52) * fminf(1.0f, player_position() / dur), 2, acc());
+    if (dur > 0) draw_track(52, y + MINI_H - 6, BOT_W - 104, 3, player_position() / dur, acc_fill(), true);
 }
 
 // Touch on the bar: true if it was used.
@@ -1842,7 +1806,7 @@ void player_screen_open_offline(const VideoItem* v, const char* quality) {
     offline_dir(v->id, quality, dir, sizeof dir);
     screen_reset_for(v);
     if (!player_open_offline(dir, v->id, v->title, v->channel, quality)) {
-        app_toast("This download is damaged: delete it and download it again", ui_ic_alert_idx, TH_CAUTION);
+        app_toast("This download is damaged: delete it and download it again", ui_ic_alert_idx, TH_INK_WARN);
         return;
     }
     if (app_current_screen() == &SCREEN_PLAYER) {
@@ -1866,6 +1830,7 @@ void player_screen_open(const VideoItem* v) {
 }
 
 static void screen_reset_for(const VideoItem* v) {
+    if (app_current_screen() != &SCREEN_PLAYER) s_from = app_current_screen() == &SCREEN_TITLE ? &SCREEN_TITLE : &SCREEN_HOME;
     s_minimized = false;
     s_dsheet = false;
     s_qsheet = false;
@@ -1894,7 +1859,7 @@ static void screen_reset_for(const VideoItem* v) {
 
 static void enter(void) {
     if (!s_buf) {
-        s_buf = C2D_TextBufNew(1536);
+        s_buf = C2D_TextBufNew(2048);
         s_dyn = C2D_TextBufNew(512);
         s_stats_buf = C2D_TextBufNew(1280);
         s_det_buf = C2D_TextBufNew(4096);

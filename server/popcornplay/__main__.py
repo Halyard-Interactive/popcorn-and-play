@@ -67,7 +67,7 @@ def cmd_serve(args: argparse.Namespace) -> int:
 def cmd_tray(args: argparse.Namespace) -> int:
     from . import tray
 
-    return tray.run(args.port)
+    return tray.run(args.port, args.updated)
 
 
 def cmd_pair(args: argparse.Namespace) -> int:
@@ -86,13 +86,14 @@ def main(argv: list[str] | None = None) -> int:
     s.set_defaults(func=cmd_serve)
     t = sub.add_parser("tray", help="run in the background with a taskbar icon (the Windows app)")
     t.add_argument("--port", type=int, default=None)
+    t.add_argument("--updated", action="store_true", help="started by the version before this one, which is about to end")
     t.set_defaults(func=cmd_tray)
     p = sub.add_parser("pair", help="print a new pairing code")
     p.set_defaults(func=cmd_pair)
     if argv is None:
         argv = sys.argv[1:]
-    if not argv or argv == ["--tray"]:  # the Windows app: double-click or start with Windows
-        argv = ["tray"]
+    if not argv or set(argv) <= {"--tray", "--updated"}:  # the Windows app: double-clicked, started with Windows,
+        argv = ["tray"] + [a for a in argv if a == "--updated"]  # or by the version before it
     args = parser.parse_args(argv)
     return args.func(args)
 

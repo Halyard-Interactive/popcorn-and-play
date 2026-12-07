@@ -1,0 +1,10 @@
+--atlas -f rgba8 -z auto --border transparent
+pics/fill1.png
+pics/fill2.png
+pics/fill3.png
+pics/fill4.png
+pics/kernel0.png
+pics/kernel1.png
+pics/kernel2.png
+pics/kernel3.png
+pics/logo.png

@@ -219,24 +219,36 @@ static bool perform(NetCtx* ctx, const char* path, bool post, const char* conten
     return rc == CURLE_OK && out->status >= 200 && out->status < 300;
 }
 
+// For public addresses: secure ones only, also after a redirect (GitHub sends downloads on to its storage).
+static bool public_options(CURL* c, const char* url, long timeout_ms) {
+#ifndef TEST_UPDATES  // (an update test serves them from the PC, without encryption)
+    if (strncmp(url, "https://", 8) != 0) return false;
+#endif
+    curl_easy_reset(c);
+    curl_easy_setopt(c, CURLOPT_URL, url);
+    curl_easy_setopt(c, CURLOPT_NOSIGNAL, 1L);
+    curl_easy_setopt(c, CURLOPT_CONNECTTIMEOUT_MS, 10000L);
+    curl_easy_setopt(c, CURLOPT_TIMEOUT_MS, timeout_ms);
+    curl_easy_setopt(c, CURLOPT_USERAGENT, "PopcornPlay/" APP_VERSION);
+    curl_easy_setopt(c, CURLOPT_FOLLOWLOCATION, 1L);
+    curl_easy_setopt(c, CURLOPT_MAXREDIRS, 5L);
+#ifndef TEST_UPDATES
+    curl_easy_setopt(c, CURLOPT_REDIR_PROTOCOLS_STR, "https");
+#endif
+    tls_options(c, url);
+    return true;
+}
+
 bool net_get_public(NetCtx* ctx, const char* url, HttpResp* out, long timeout_ms) {
     memset(out, 0, sizeof *out);
-    if (!ctx || strncmp(url, "https://", 8) != 0) {
+    if (!ctx || !public_options(ctx->curl, url, timeout_ms)) {
         out->curl_code = CURLE_URL_MALFORMAT;
         return false;
     }
     CURL* c = ctx->curl;
-    curl_easy_reset(c);
-    curl_easy_setopt(c, CURLOPT_URL, url);
-    curl_easy_setopt(c, CURLOPT_NOSIGNAL, 1L);
-    curl_easy_setopt(c, CURLOPT_CONNECTTIMEOUT_MS, 5000L);
-    curl_easy_setopt(c, CURLOPT_TIMEOUT_MS, timeout_ms);
-    curl_easy_setopt(c, CURLOPT_USERAGENT, "PopcornPlay/" APP_VERSION);
-    curl_easy_setopt(c, CURLOPT_FOLLOWLOCATION, 1L);
     curl_easy_setopt(c, CURLOPT_WRITEFUNCTION, on_data);
     curl_easy_setopt(c, CURLOPT_WRITEDATA, out);
-    tls_options(c, url);
-    transfer_begin(ctx, "(address lookup)");
+    transfer_begin(ctx, url);
     CURLcode rc = transfer_run(c);
     out->curl_code = (int)rc;
     curl_easy_getinfo(c, CURLINFO_RESPONSE_CODE, &out->status);
@@ -253,6 +265,33 @@ static size_t on_stream(char* ptr, size_t size, size_t nmemb, void* user) {
     StreamCtx* s = user;
     size_t n = size * nmemb;
     return s->sink(ptr, n, s->user) ? n : 0;
+}
+
+static void stream_options(CURL* c, StreamCtx* sc, unsigned long long from) {
+    curl_easy_setopt(c, CURLOPT_WRITEFUNCTION, on_stream);
+    curl_easy_setopt(c, CURLOPT_WRITEDATA, sc);
+    curl_easy_setopt(c, CURLOPT_BUFFERSIZE, 64L * 1024L);
+    curl_easy_setopt(c, CURLOPT_FAILONERROR, 1L);  // don't stream an error page into the sink
+    // Nothing for 15 s: the connection is dead, even if nobody said so. The caller carries on with a new one.
+    curl_easy_setopt(c, CURLOPT_LOW_SPEED_LIMIT, 100L);
+    curl_easy_setopt(c, CURLOPT_LOW_SPEED_TIME, 15L);
+    if (from) curl_easy_setopt(c, CURLOPT_RESUME_FROM_LARGE, (curl_off_t)from);  // carry on a copy after a drop
+}
+
+bool net_get_stream_public(NetCtx* ctx, const char* url, unsigned long long from, NetSink sink, void* user, HttpResp* out, long timeout_ms) {
+    memset(out, 0, sizeof *out);
+    if (!ctx || !public_options(ctx->curl, url, timeout_ms)) {
+        out->curl_code = CURLE_URL_MALFORMAT;
+        return false;
+    }
+    StreamCtx sc = {sink, user};
+    CURL* c = ctx->curl;
+    stream_options(c, &sc, from);
+    transfer_begin(ctx, url);
+    CURLcode rc = transfer_run(c);
+    out->curl_code = (int)rc;
+    curl_easy_getinfo(c, CURLINFO_RESPONSE_CODE, &out->status);
+    return rc == CURLE_OK && out->status >= 200 && out->status < 300;
 }
 
 bool net_get_stream_from(NetCtx* ctx, const char* path, unsigned long long from, NetSink sink, void* user, HttpResp* out,
@@ -272,14 +311,7 @@ bool net_get_stream_from(NetCtx* ctx, const char* path, unsigned long long from,
     curl_easy_setopt(c, CURLOPT_TIMEOUT_MS, timeout_ms);
     curl_easy_setopt(c, CURLOPT_USERAGENT, "PopcornPlay/" APP_VERSION " (New 3DS)");
     curl_easy_setopt(c, CURLOPT_ACCEPT_ENCODING, "");  // thumbnails and lists come compressed (curl unpacks them)
-    curl_easy_setopt(c, CURLOPT_WRITEFUNCTION, on_stream);
-    curl_easy_setopt(c, CURLOPT_WRITEDATA, &sc);
-    curl_easy_setopt(c, CURLOPT_BUFFERSIZE, 64L * 1024L);
-    curl_easy_setopt(c, CURLOPT_FAILONERROR, 1L);  // don't stream an error page into the sink
-    // Nothing for 15 s: the connection is dead, even if nobody said so. The caller carries on with a new one.
-    curl_easy_setopt(c, CURLOPT_LOW_SPEED_LIMIT, 100L);
-    curl_easy_setopt(c, CURLOPT_LOW_SPEED_TIME, 15L);
-    if (from) curl_easy_setopt(c, CURLOPT_RESUME_FROM_LARGE, (curl_off_t)from);  // carry on a copy after a drop
+    stream_options(c, &sc, from);
     tls_options(c, url);
     struct curl_slist* headers = NULL;
     if (auth[0]) headers = curl_slist_append(headers, auth);
@@ -326,24 +358,24 @@ const char* net_error_text(const HttpResp* r) {
         case CURLE_OK:
             break;
         case CURLE_URL_MALFORMAT:
-            return "Set the server address first";
+            return "Set your PC's address first";
         case CURLE_COULDNT_RESOLVE_HOST:
-            return "Server name not found";
+            return "No internet, or that name doesn't exist";
         case CURLE_COULDNT_CONNECT:
-            return "Server not reachable. Is it running?";
+            return "Your PC doesn't answer";
         case CURLE_OPERATION_TIMEDOUT:
-            return "Server took too long to answer";
+            return "Your PC took too long to answer";
         case CURLE_ABORTED_BY_CALLBACK:
             return "Stopped for the HOME menu";
         case CURLE_SSL_CONNECT_ERROR:
         case CURLE_PEER_FAILED_VERIFICATION:
-            return "Secure connection to the server failed";
+            return "The secure connection failed";
         default:
             return "Network error";
     }
-    if (r->status == 401) return "Pair this 3DS with the server";
+    if (r->status == 401) return "Pair this 3DS with your PC";
     if (r->status == 403) return "Wrong or expired pairing code";
-    if (r->status >= 500) return "Server error";
-    if (r->status >= 400) return "Request refused by the server";
-    return "Unexpected server reply";
+    if (r->status >= 500) return "Something went wrong on your PC";
+    if (r->status >= 400) return "Your PC refused that";
+    return "Your PC sent something unexpected";
 }

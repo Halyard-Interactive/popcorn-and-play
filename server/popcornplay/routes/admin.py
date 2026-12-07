@@ -8,6 +8,7 @@ so the page survives refreshes and server restarts.
 from __future__ import annotations
 
 import io
+import threading
 import os
 import secrets
 import shutil
@@ -18,7 +19,7 @@ from pathlib import Path
 from fastapi import APIRouter, Body, Depends, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response
 
-from .. import __version__, autostart, db, devices, installer, library, offline, pairing, tools, transcode
+from .. import __version__, autostart, db, devices, installer, library, offline, pairing, selfupdate, tools, transcode
 from ..config import FROZEN, client_dir, settings
 from ..netinfo import from_this_pc, lan_ips
 from ..account import AccountError, account
@@ -75,7 +76,7 @@ async def page(request: Request, key: str = "") -> Response:
         r.set_cookie(COOKIE, admin_key(), httponly=True, samesite="strict", max_age=COOKIE_AGE)
         return r
     if not _has_key(request):
-        return HTMLResponse("<p style='font:16px sans-serif;color:#ccc;background:#0b0c10;padding:40px'>"
+        return HTMLResponse("<p style='font:16px sans-serif;color:#fff8eb;background:#22130b;padding:40px'>"
                             "Open the dashboard from the Popcorn & Play icon in the taskbar "
                             "(double-click it, or right-click and choose Dashboard).</p>", status_code=403)  # fmt: skip
     return FileResponse(WEB / "dashboard.html", media_type="text/html", headers={"Cache-Control": "no-store"})
@@ -83,7 +84,7 @@ async def page(request: Request, key: str = "") -> Response:
 
 @router.get("/admin/static/{name}", include_in_schema=False)
 async def static(name: str) -> FileResponse:
-    allowed = {"HostGrotesk.woff2": "font/woff2", "icon.png": "image/png", "logo.svg": "image/svg+xml"}
+    allowed = {"Fredoka.woff2": "font/woff2", "icon.png": "image/png", "hero.jpg": "image/jpeg", "wood.jpg": "image/jpeg"}
     if name not in allowed:
         raise HTTPException(status_code=404)
     return FileResponse(WEB / name, media_type=allowed[name], headers={"Cache-Control": "max-age=3600"})
@@ -127,7 +128,6 @@ async def status() -> dict:
     await account.ensure_profile()  # once: name, @handle and picture for sign-ins from older versions
     primary, others = lan_ips()
     addr = f"{primary}:{settings.port}" if primary else ""
-    fbi = f"http://{primary}:{settings.port}/dl/popcornplay.cia" if primary else ""
     code = db.kv_get("pair_code", "") or ""
     expires = int(db.kv_get("pair_expires", "0") or 0)
     return {
@@ -135,9 +135,9 @@ async def status() -> dict:
         "frozen": FROZEN,
         "address": addr,
         "other_addresses": others,
-        "fbi_url": fbi,
-        "qr": _qr_svg(fbi) if fbi else "",
-        "cia_ready": (client_dir() / "popcornplay.cia").exists(),
+        "fbi_url": selfupdate.APP_CIA,
+        "qr": _qr_svg(selfupdate.APP_CIA),
+        "update": {**selfupdate.status, "auto": selfupdate.automatic(), "can": FROZEN},
         "tools": {"ytdlp": tools.ytdlp_version(), "ffmpeg": tools.ffmpeg_version(), "deno": tools.deno_version()},
         "install": installer.progress,
         "pair": {"code": code, "expires_in": max(0, expires - int(time.time()))} if code and expires > time.time() else None,
@@ -150,8 +150,19 @@ async def status() -> dict:
                   "thumbs": _dir_bytes(settings.thumbs_dir)},
         "data_dir": str(settings.data_dir),
         "pc": _pc_info(primary, others),
-        "offered": _offered_build(),
     }
+
+
+@router.post("/admin/api/update", dependencies=guard)
+async def update_app(request: Request) -> dict:
+    """{"do": "check" | "install"} or {"auto": true | false}"""
+    body = await request.json()
+    if "auto" in body:
+        db.kv_set("self_update", "1" if body["auto"] else "0")
+    elif body.get("do") in ("check", "install"):
+        install = body["do"] == "install"
+        threading.Thread(target=selfupdate.run, args=(install,), daemon=True).start()
+    return {"ok": True}
 
 
 _STARTED = time.time()
@@ -175,16 +186,6 @@ def _pc_info(primary: str | None, others: list[str]) -> dict:
         "uptime_s": int(time.time() - _STARTED),
         "transcodes": len(transcode._sessions),
     }
-
-
-def _offered_build() -> dict:
-    import json
-
-    try:
-        info = json.loads((client_dir() / "popcornplay.build.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
-    return {"version": info.get("version", ""), "build": info.get("build", 0)}
 
 
 def _accent() -> int | None:

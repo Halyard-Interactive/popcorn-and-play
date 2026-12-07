@@ -1,4 +1,5 @@
-// First run: enter the laptop's address, then the 6-digit pairing code.
+// First run: your PC's address, then the 6-digit pairing code. The card on the top screen says where to find
+// them.
 #include <arpa/inet.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -15,6 +16,8 @@
 #include "../anim.h"
 #include "../draw.h"
 #include "../backdrop.h"
+#include "../hints.h"
+#include "../menu.h"
 #include "../text.h"
 #include "screens.h"
 #include "ui.h"
@@ -25,28 +28,37 @@ static Step s_step;
 static Step s_retry;  // step to repeat from the error state
 static char s_status[128];
 static C2D_TextBuf s_buf;
-static Label s_title, s_sub, s_l_server, s_v_server, s_l_pair, s_v_pair, s_l_status, s_l_button, s_hint;
-static Spring s_press;  // button squash
+static Label s_title, s_step_n[3], s_step_t[3], s_header, s_l_server, s_v_server, s_l_pair, s_v_pair, s_l_status, s_l_button;
+static int s_press = -1;  // what a finger is on: 0 the button, 1 the address, 2 the code, 3 Back
 static bool s_dirty = true;
 
 static void rebuild(void) {
+    static const char* const STEPS[3] = {
+        "On your PC, run Popcorn & Play. It's on the same GitHub page as this app",
+        "Enter the address its dashboard shows, like 192.168.1.20:8787",
+        "Click Get a pairing code there, and enter the 6 digits here",
+    };
     C2D_TextBufClear(s_buf);
-    label_make(&s_title, s_buf, F_LARGE, "Popcorn & Play", 300, 1);
-    label_make(&s_sub, s_buf, F_BODY, "Connect to Popcorn & Play Server on your PC.", 340, 2);
-    label_make(&s_l_server, s_buf, F_HEAD, "Server", 120, 1);
+    label_make(&s_title, s_buf, F_LARGE, "Connect to your PC", 330, 1);
+    for (int i = 0; i < 3; i++) {
+        char n[4] = {(char)('1' + i), 0};
+        label_make(&s_step_n[i], s_buf, F_HEAD, n, 20, 1);
+        label_make(&s_step_t[i], s_buf, F_BODY, STEPS[i], 306, 2);
+    }
+    label_make(&s_header, s_buf, F_LARGE, "Set up", 200, 1);
+    label_make(&s_l_server, s_buf, F_TITLE, "Address", 120, 1);
     char addr[96];
     if (config_has_server()) snprintf(addr, sizeof addr, "%s:%d", g_config.host, g_config.port);
     else snprintf(addr, sizeof addr, "Not set");
-    label_make(&s_v_server, s_buf, F_BODY, addr, 150, 1);
-    label_make(&s_l_pair, s_buf, F_HEAD, "Pairing", 120, 1);
-    label_make(&s_v_pair, s_buf, F_BODY, config_is_paired() ? "Paired" : "Not paired", 150, 1);
-    label_make(&s_l_status, s_buf, F_META, s_status, 280, 2);
-    const char* btn = "Set address";
-    if (s_step == ST_PAIR) btn = "Enter code";
+    label_make(&s_v_server, s_buf, F_HEAD, addr, 160, 1);
+    label_make(&s_l_pair, s_buf, F_TITLE, "Pairing", 120, 1);
+    label_make(&s_v_pair, s_buf, F_HEAD, config_is_paired() ? "Paired" : "Not paired", 160, 1);
+    label_make(&s_l_status, s_buf, F_META, s_status, 270, 2);
+    const char* btn = "Enter the address";
+    if (s_step == ST_PAIR) btn = "Enter the code";
     else if (s_step == ST_ERROR) btn = "Try again";
-    else if (s_step == ST_CHECKING || s_step == ST_PAIRING) btn = "Connecting";
-    label_make(&s_l_button, s_buf, F_HEAD, btn, 200, 1);
-    label_make(&s_hint, s_buf, F_META, "Start the server with: python -m popcornplay serve", 360, 1);
+    else if (s_step == ST_CHECKING || s_step == ST_PAIRING) btn = "One moment";
+    label_make(&s_l_button, s_buf, F_LARGE, btn, 240, 1);
     s_dirty = false;
 }
 
@@ -76,7 +88,7 @@ static void check_run(void* arg, NetCtx* net) {
         const cJSON* ver = cJSON_GetObjectItemCaseSensitive(root, "version");
         j->ok = root && cJSON_IsString(name) && strcmp(name->valuestring, "ctrtube") == 0;
         if (j->ok && cJSON_IsString(ver)) snprintf(j->version, sizeof j->version, "%s", ver->valuestring);
-        if (!j->ok) snprintf(j->error, sizeof j->error, "That address isn't a Popcorn & Play server.");
+        if (!j->ok) snprintf(j->error, sizeof j->error, "Something answered there, but it isn't Popcorn & Play.");
         cJSON_Delete(root);
     } else {
         snprintf(j->error, sizeof j->error, "%s", net_error_text(&r));
@@ -87,7 +99,7 @@ static void check_run(void* arg, NetCtx* net) {
 static void check_done(void* arg) {
     SetupJob* j = arg;
     if (j->ok) {
-        set_status(ST_PAIR, "Found Popcorn & Play Server %s. Enter the code from its dashboard.", j->version);
+        set_status(ST_PAIR, "Found your PC. Now the pairing code from its dashboard.", NULL);
         app_check_server();
     } else {
         s_retry = ST_ADDRESS;
@@ -122,9 +134,9 @@ static void pair_done(void* arg) {
         net_set_server(g_config.host, g_config.port, g_config.token);
         log_printf("paired with %s:%d", g_config.host, g_config.port);
         app_check_server();
-        app_toast("Paired with your server", ui_ic_check_idx, TH_POSITIVE);
-        sfx_play(SFX_REFRESH);
-        app_set_screen(&SCREEN_HOME);
+        app_toast("Connected to your PC", ui_ic_check_idx, TH_INK_GOOD);
+        sfx_play(SFX_INTRO);
+        app_curtain(&SCREEN_TITLE, NULL);
     } else {
         s_retry = ST_PAIR;
         set_status(ST_ERROR, "%s", j->error);
@@ -138,12 +150,12 @@ static void ask_address(void) {
     SwkbdState kb;
     swkbdInit(&kb, SWKBD_TYPE_NUMPAD, 2, 21);
     swkbdSetNumpadKeys(&kb, '.', ':');
-    swkbdSetHintText(&kb, "Laptop address, e.g. 192.168.1.20:8787");
+    swkbdSetHintText(&kb, "Your PC's address, like 192.168.1.20:8787");
     char initial[80] = "";
     if (config_has_server()) {
         snprintf(initial, sizeof initial, "%s:%d", g_config.host, g_config.port);
     } else {
-        // Start from this 3DS's own network prefix: the laptop is on the same one.
+        // Start from this 3DS's own network: the PC is on the same one.
         struct in_addr me = {.s_addr = (in_addr_t)gethostid()};
         const char* ip = inet_ntoa(me);
         const char* last = ip ? strrchr(ip, '.') : NULL;
@@ -188,12 +200,12 @@ static bool s_start_at_pairing;
 
 void setup_open_pairing(void) {
     s_start_at_pairing = true;
-    app_set_screen(&SCREEN_SETUP);
+    if (app_current_screen() == &SCREEN_TITLE) app_curtain(&SCREEN_SETUP, NULL);
+    else app_set_screen(&SCREEN_SETUP);
 }
 
 static void primary_action(void) {
     sfx_play(SFX_SELECT);
-    spring_kick(&s_press, -6.0f);
     Step step = s_step == ST_ERROR ? s_retry : s_step;
     if (step == ST_ADDRESS) ask_address();
     else if (step == ST_PAIR) ask_code();
@@ -201,103 +213,110 @@ static void primary_action(void) {
 
 // ---- screen ------------------------------------------------------------------------
 
-#define CARD_X 12.0f
-#define CARD_Y 14.0f
-#define CARD_W 296.0f
-#define ROW_H 44.0f
-#define BTN_Y 176.0f
-#define BTN_H 40.0f
+#define ROW_X 12.0f
+#define ROW_W 296.0f
+#define ROW1_Y 48.0f
+#define ROW2_Y 94.0f
+#define BTN_Y 182.0f
+#define BTN_H 50.0f
 
 static void enter(void) {
     if (!s_buf) s_buf = C2D_TextBufNew(1024);
-    spring_init(&s_press, 0.0f, TH_SPRING_GEL);
+    s_press = -1;
     if (s_start_at_pairing || (config_has_server() && !config_is_paired())) {
         s_start_at_pairing = false;
-        set_status(ST_PAIR, "Enter the code shown in the server window.", NULL);
+        set_status(ST_PAIR, "Enter the 6-digit code from the dashboard on your PC.", NULL);
     } else {
-        set_status(ST_ADDRESS, "Enter the address the server printed when it started.", NULL);
+        set_status(ST_ADDRESS, "Enter the address the dashboard on your PC shows.", NULL);
     }
 }
 
 static void leave(void) {}
 
+static void go_back(void) {
+    sfx_play(SFX_BACK);
+    if (config_is_paired()) app_set_screen(&SCREEN_SETTINGS);
+    else app_curtain(&SCREEN_TITLE, NULL);
+}
+
+static int at(float x, float y) {
+    if (x < BACK_X + BACK_W + 4 && y < BACK_Y + BACK_H + 4) return 3;
+    if (y >= BTN_Y && y < BTN_Y + BTN_H) return 0;
+    if (y >= ROW1_Y && y < ROW1_Y + 40) return 1;
+    if (y >= ROW2_Y && y < ROW2_Y + 40 && config_has_server()) return 2;
+    return -1;
+}
+
 static void update(const Input* in, float dt) {
-    spring_step(&s_press, dt);
+    (void)dt;
     if (s_dirty) rebuild();
-    bool busy = s_step == ST_CHECKING || s_step == ST_PAIRING;
-    if (busy) return;
-    if (in->down & KEY_A) primary_action();
-    if ((in->down & KEY_B) && config_is_paired()) {
-        sfx_play(SFX_BACK);
-        app_set_screen(&SCREEN_SETTINGS);
+    if (s_step == ST_CHECKING || s_step == ST_PAIRING) return;
+    if (in->touch_began) s_press = at(in->tx, in->ty);
+    int hit = -1;
+    if (in->touch_ended) {
+        if (s_press >= 0 && s_press == at(in->tx, in->ty)) hit = s_press;
+        s_press = -1;
     }
-    if (in->touch_ended && in->moved < 8.0f) {
-        float x = in->tx, y = in->ty;
-        if (x >= CARD_X && x < CARD_X + CARD_W && y >= CARD_Y && y < CARD_Y + ROW_H) {
-            spring_kick(&s_press, -6.0f);
-            ask_address();
-        } else if (x >= CARD_X && x < CARD_X + CARD_W && y >= CARD_Y + ROW_H && y < CARD_Y + 2 * ROW_H &&
-                   config_has_server()) {
-            spring_kick(&s_press, -6.0f);
-            ask_code();
-        } else if (y >= BTN_Y && y < BTN_Y + BTN_H) {
-            primary_action();
-        }
+    if ((in->down & KEY_B) || hit == 3) {
+        go_back();
+        return;
     }
+    if ((in->down & KEY_A) || hit == 0) {
+        primary_action();
+    } else if (hit == 1) {
+        sfx_play(SFX_SELECT);
+        ask_address();
+    } else if (hit == 2) {
+        sfx_play(SFX_SELECT);
+        ask_code();
+    }
+}
+
+static int current_step(void) {
+    Step st = s_step == ST_ERROR ? s_retry : s_step;
+    return st == ST_PAIR || st == ST_PAIRING ? 2 : 1;
 }
 
 static void draw_top(void) {
-    // A deep accent glow behind the brand mark.
     backdrop_fill(true);
-    draw_rect_vgrad(0, 0, TOP_W, TOP_H, 0x802A140Bu, 0x00000000u);
-    float cx = TOP_W * 0.5f, cy = 92.0f, r = 34.0f;
-    draw_shadow(cx - r, cy - r + 6, 2 * r, 2 * r, 0.8f, 0x80000000u);
-    draw_rrect_vgrad(cx - r, cy - r, 2 * r, 2 * r, r, acc(), acc_fill());
-    draw_rring(cx - r, cy - r, 2 * r, 2 * r, r, 0x80FFFFFFu, 0x10FFFFFFu);
-    draw_icon(ui_ic_play_idx, cx - 13, cy - 14, 28, TH_ON_ACCENT);
-    label_draw_center(&s_title, cx, 140, TH_LABEL);
-    label_draw_center(&s_sub, cx, 166, TH_LABEL_SECONDARY);
-    label_draw_center(&s_hint, cx, 214, TH_LABEL_TERTIARY);
+    draw_card(14, 10, TOP_W - 28, 204, TH_R_CARD);
+    label_draw(&s_title, 30, 19, TH_INK);
+    draw_rect(30, 47, TOP_W - 60, 1, TH_INK_LINE);
+    float y = 58;
+    for (int i = 0; i < 3; i++) {  // the ones done have a tick, the one to do now is gold
+        bool done = i < current_step() && config_has_server(), now = i == current_step();
+        draw_circle(41, y + 11, 12, done ? TH_INK_GOOD : now ? lit_bottom() : 0xFFB8CAD8u);
+        if (done) draw_icon(ui_ic_check_idx, 33, y + 3, 16, 0xFFFFFFFFu);
+        else label_draw_center(&s_step_n[i], 41, y + 11 - s_step_n[i].h * 0.5f, TH_INK);
+        label_draw(&s_step_t[i], 62, y + (s_step_t[i].h < 24 ? 2 : -3), done ? TH_INK_SOFT : TH_INK);
+        y += 50;
+    }
+    static const Hint code[] = {{BTN_A, BTN_NONE, "Enter the code"}, {BTN_B, BTN_NONE, "Back"}};
+    static const Hint address[] = {{BTN_A, BTN_NONE, "Enter the address"}, {BTN_B, BTN_NONE, "Back"}};
+    hints_draw(current_step() == 2 ? code : address, 2, false);
 }
 
-static void draw_row(float y, int icon, const Label* l, const Label* v, bool chevron) {
-    draw_icon(icon, CARD_X + 12, y + (ROW_H - 18) * 0.5f, 18, acc());
-    label_draw(l, CARD_X + 38, y + (ROW_H - l->h) * 0.5f, TH_GLASS_LABEL);
-    float right = CARD_X + CARD_W - (chevron ? 30 : 14);
-    label_draw_right(v, right, y + (ROW_H - v->h) * 0.5f, TH_GLASS_LABEL_SECONDARY);
-    if (chevron) draw_icon(ui_ic_chevron_idx, CARD_X + CARD_W - 26, y + (ROW_H - 14) * 0.5f, 14, TH_LABEL_TERTIARY);
+static void draw_line(float y, const Label* l, const Label* v, bool pressed, bool good) {
+    draw_row(ROW_X, y + (pressed ? 1 : 0), ROW_W, 40, 0);
+    float cy = y + 20 + (pressed ? 1 : 0);
+    label_draw(l, ROW_X + 14, cy - l->h * 0.5f, TH_INK);
+    label_draw_right(v, ROW_X + ROW_W - 32, cy - v->h * 0.5f, good ? TH_INK_GOOD : TH_INK_VALUE);
+    draw_icon(ui_ic_chevron_idx, ROW_X + ROW_W - 26, cy - 7, 14, TH_INK_SOFT);
 }
 
 static void draw_bottom(void) {
     backdrop_fill(false);
-    draw_glass(CARD_X, CARD_Y, CARD_W, 2 * ROW_H, TH_RADIUS_LG, GLASS_THICK);
-    draw_row(CARD_Y, ui_ic_server_idx, &s_l_server, &s_v_server, true);
-    draw_rect(CARD_X + 38, CARD_Y + ROW_H, CARD_W - 50, 1, TH_SEPARATOR);
-    draw_row(CARD_Y + ROW_H, ui_ic_check_idx, &s_l_pair, &s_v_pair, config_has_server());
+    back_button(s_press == 3);
+    header_title(&s_header, TH_LIGHT);
+    draw_line(ROW1_Y, &s_l_server, &s_v_server, s_press == 1, false);
+    draw_line(ROW2_Y, &s_l_pair, &s_v_pair, s_press == 2, config_is_paired());
 
-    float sy = CARD_Y + 2 * ROW_H + 14;
-    bool busy = s_step == ST_CHECKING || s_step == ST_PAIRING;
-    bool err = s_step == ST_ERROR;
-    float tx = CARD_X + 6;
-    if (busy) {
-        draw_spinner(tx + 7, sy + 7, 6, g_time, TH_LABEL_SECONDARY);
-        tx += 20;
-    } else if (err) {
-        draw_icon(ui_ic_alert_idx, tx, sy - 1, 16, TH_CRITICAL);
-        tx += 20;
-    }
-    label_draw(&s_l_status, tx, sy, err ? TH_CRITICAL : TH_LABEL_SECONDARY);
-
-    // The one tinted action on this screen.
-    float squash = s_press.x;  // negative while pressed
-    float bw = 200 + squash * 2, bh = BTN_H + squash;
-    float bx = (BOT_W - bw) * 0.5f, by = BTN_Y + (BTN_H - bh) * 0.5f;
-    draw_glass(bx, by, bw, bh, bh * 0.5f, busy ? GLASS_REGULAR : GLASS_TINTED);
-    float lx = (BOT_W - s_l_button.w) * 0.5f;
-    if (busy) {
-        draw_spinner(bx + 22, by + bh * 0.5f, 6, g_time, TH_ON_ACCENT);
-    }
-    label_draw(&s_l_button, lx, by + (bh - s_l_button.h) * 0.5f, TH_ON_ACCENT);
+    bool busy = s_step == ST_CHECKING || s_step == ST_PAIRING, err = s_step == ST_ERROR;
+    float sy = 142 + (34 - s_l_status.h) * 0.5f, total = s_l_status.w + (busy || err ? 24 : 0), x = (BOT_W - total) * 0.5f;
+    if (busy) draw_spinner(x + 8, sy + s_l_status.h * 0.5f, 6, g_time, TH_LIGHT_SOFT);
+    else if (err) draw_icon(ui_ic_alert_idx, x, sy + s_l_status.h * 0.5f - 8, 16, TH_WARN);
+    label_draw_light(&s_l_status, x + (busy || err ? 24 : 0), sy, TH_LIGHT);
+    button_draw(ROW_X, BTN_Y, ROW_W, BTN_H, busy ? FACE_DARK : FACE_GREEN, &s_l_button, NULL, s_press == 0, 0);
 }
 
 const Screen SCREEN_SETUP = {enter, leave, update, draw_top, draw_bottom};

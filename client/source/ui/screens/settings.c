@@ -1,6 +1,6 @@
-// Settings: grouped list on the bottom screen; the top screen explains
-// whatever is highlighted, in a few bullet points. Changes apply at once and
-// are saved in the background.
+// Settings, as in the sister apps: cream rows on the walnut, the one you're on in gold; the card on the top
+// screen explains it. Changes apply at once and are saved in the background.
+//   A change   left/right adjust   L/R the group before and after   B back
 #include <dirent.h>
 #include <math.h>
 #include <stdio.h>
@@ -20,6 +20,7 @@
 #include "../draw.h"
 #include "../backdrop.h"
 #include "../hints.h"
+#include "../menu.h"
 #include "../scroll.h"
 #include "../tex.h"
 #include "../text.h"
@@ -27,13 +28,13 @@
 #include "ui.h"
 
 #define THUMB_DIR CACHE_DIR "/thumbs"
-#define HEADER_H 40.0f
-#define ROW_H 38.0f
+#define HEADER_H 44.0f
+#define ROW_H 44.0f  // a row of 40, and the gap
+#define ROW_BOX 40.0f
 #define SECTION_H 26.0f
-#define GAP 8.0f
 #define CARD_X 8.0f
-#define CARD_W (BOT_W - 16.0f)
-#define CONTENT_TOP 42.0f
+#define CARD_W 298.0f
+#define CONTENT_TOP 44.0f
 
 typedef enum { K_SWITCH, K_SLIDER, K_ACCENT, K_CHOICE, K_VALUE, K_ACTION, K_INFO } Kind;
 typedef enum {
@@ -52,61 +53,46 @@ typedef struct {
 } RowDef;
 
 static const RowDef ROWS[R_COUNT] = {
-    [R_ACCOUNT] = {K_VALUE, "YouTube", "YouTube account",
-                   {"Your feed, history and Watch Later come from YouTube",
-                    "Videos you watch here show up in your YouTube history",
-                    "Sign in with a code at google.com/device, no password"}},
-    [R_SOUND] = {K_SWITCH, "Sound", "Sound effects", {"Soft clicks and chimes as you move, choose and go back"}},
-    [R_VOLUME] = {K_SLIDER, "Sound", "Volume",
-                  {"How loud the sound effects are", "The 3DS volume slider still applies on top"}},
-    [R_ACCENT] = {K_ACCENT, "Look", "Accent colour", {"The colour of selections, buttons and highlights"}},
-    [R_THEME] = {K_CHOICE, "Look", "Theme", {"Recolours everything in palettes that nod to classic games"}},
-    [R_MOTION] = {K_SWITCH, "Look", "Reduce motion", {"Calmer animations", "No sliding tabs or stretching lens"}},
+    [R_ACCOUNT] = {K_VALUE, "YouTube", "Account",
+                   {"Your feed, history and Watch Later come from YouTube", "You sign in with a code at google.com/device, no password here"}},
+    [R_SOUND] = {K_SWITCH, "Sound and look", "Sounds", {"What you hear as you move, choose and go back"}},
+    [R_VOLUME] = {K_SLIDER, "Sound and look", "Volume",
+                  {"How loud the menu sounds are", "Videos follow the 3DS's own volume slider"}},
+    [R_ACCENT] = {K_ACCENT, "Sound and look", "Highlight", {"The colour of whatever you're on"}},
+    [R_THEME] = {K_CHOICE, "Sound and look", "Background", {"The living room, or a pattern in its place"}},
+    [R_MOTION] = {K_SWITCH, "Sound and look", "Less motion", {"No curtain, no sliding, no drifting backgrounds"}},
     [R_QUALITY] = {K_CHOICE, "Playback", "Quality", {NULL}},
-    [R_AUDIO] = {K_CHOICE, "Playback", "Audio language",
-                 {"Some videos come with dubbed soundtracks",
-                  "Plays this language when a video has it",
-                  "Otherwise plays the video's own soundtrack"}},
-    [R_SKIPS] = {K_CHOICE, "Playback", "ZL / ZR skip",
-                 {"How far ZL and ZR jump back and ahead", "Left and Right on the +Control Pad do the same"}},
-    [R_SKIPL] = {K_CHOICE, "Playback", "L / R skip", {"How far L and R jump back and ahead"}},
+    [R_AUDIO] = {K_CHOICE, "Playback", "Audio language", {"The soundtrack to play when a video has several"}},
+    [R_SKIPS] = {K_CHOICE, "Playback", "ZL and ZR", {NULL}},
+    [R_SKIPL] = {K_CHOICE, "Playback", "L and R", {NULL}},
     [R_AUTOPLAY] = {K_SWITCH, "Playback", "Autoplay",
                     {"When a video ends, the first one in Up next plays", "A countdown shows first: B cancels it"}},
     [R_PLUS] = {K_SWITCH, "Playback", "Playback+",
-                {"The video you rest on gets ready, so Play starts at once", "Loads further ahead, so videos rarely stop",
-                 "On slow Wi-Fi, steps the quality down instead of pausing", "Skipping back is instant (a little more memory)"}},
-    [R_AMBIENT] = {K_SWITCH, "Playback", "Ambient mode",
-                   {"A soft, blurred copy of the video glows around it", "and spills onto the bottom screen, like YouTube's ambient mode"}},
-    [R_DIM] = {K_CHOICE, "Playback", "Dim bottom screen",
-               {"During a video, the bottom screen dims when nothing is pressed",
-                "Touch it or press any button to light it up again"}},
+                {"The video you're on gets ready, so Play starts at once", "Loads further ahead, and skips back at once",
+                 "On slow Wi-Fi it lowers the quality instead of stopping"}},
+    [R_AMBIENT] = {K_SWITCH, "Playback", "Ambient light",
+                   {"The video's light glows around the picture and falls on the table below"}},
+    [R_DIM] = {K_CHOICE, "Playback", "Dim lower screen", {"During a video, the lower screen dims when nothing is pressed"}},
     [R_BATTERY] = {K_SWITCH, "Playback", "Battery saver",
-                   {"During a video, the bottom screen turns off instead of dimming",
-                    "When: the Dim bottom screen time (Never keeps it on)", "Menus run at 30 fps",
-                    "Touch the screen or press a button to wake it"}},
-    [R_SBMODE] = {K_CHOICE, "SponsorBlock", "When a marked part plays",
-                  {"Parts of videos that viewers marked on SponsorBlock", "Skip them, ask first, or only show them",
-                   "Private: it never learns which video you watch"}},
-    [R_SBCATS] = {K_CHOICE, "SponsorBlock", "Parts to look for",
-                  {"Pick which kinds of parts count", "Each shows in its own colour on the seek bar"}},
+                   {"During a video, the lower screen turns off instead of dimming",
+                    "It waits as long as Dim lower screen says", "Touch it or press a button to wake it"}},
+    [R_SBMODE] = {K_CHOICE, "SponsorBlock", "Marked parts", {"Sponsor reads and other parts that viewers marked"}},
+    [R_SBCATS] = {K_CHOICE, "SponsorBlock", "Which parts", {"Pick which kinds count", "Each has its own colour on the seek bar"}},
     [R_SHORTS] = {K_SWITCH, "Library", "Hide Shorts", {"Keeps vertical Shorts out of your feed and search"}},
-    [R_HISTORY] = {K_ACTION, "Library", "Clear watch history",
-                   {"Forgets what you watched here and where you stopped", "Watch Later and subscriptions stay",
-                    "Your YouTube account's own history isn't touched"}},
-    [R_SERVER] = {K_ACTION, "Server", "Status", {NULL}},
-    [R_AWAY] = {K_ACTION, "Server", "Away from home", {NULL}},
-    [R_ADDRESS] = {K_VALUE, "Server", "Address",
-                   {"The PC running Popcorn & Play Server", "Change it if the PC's address changes"}},
-    [R_PAIR] = {K_ACTION, "Server", "Pair again", {"Connect with a new 6-digit code from the server's dashboard"}},
+    [R_HISTORY] = {K_ACTION, "Library", "Clear history",
+                   {"Forgets what you watched here and where you stopped", "Your YouTube account's own history isn't touched"}},
+    [R_SERVER] = {K_ACTION, "Your PC", "Connection", {NULL}},
+    [R_AWAY] = {K_ACTION, "Your PC", "Away from home", {NULL}},
+    [R_ADDRESS] = {K_VALUE, "Your PC", "Address", {"Where this 3DS finds your PC at home", "Change it if the PC gets a new address"}},
+    [R_PAIR] = {K_ACTION, "Your PC", "Pair again", {"With a new 6-digit code from the dashboard on the PC"}},
     [R_AUTOUPD] = {K_SWITCH, "Updates", "Automatic updates",
-                   {"Downloads new versions in the background", "You choose when to restart"}},
-    [R_CHECKUPD] = {K_ACTION, "Updates", "Check for updates", {"Asks the server for a newer version now"}},
-    [R_CACHE] = {K_ACTION, "Storage", "Clear thumbnail cache",
-                 {"Frees space on the SD card", "Thumbnails download again when needed"}},
-    [R_METER] = {K_SWITCH, "Debug", "Debug mode",
-                 {"Frame-rate meter in the corner", "Sends more detail to the server's logs",
-                  "Playback numbers: the Debug button in the player"}},
-    [R_ABOUT] = {K_INFO, "About", "Popcorn & Play", {NULL}},
+                   {"New versions come from GitHub by themselves, on any Wi-Fi", "You choose when to restart"}},
+    [R_CHECKUPD] = {K_ACTION, "Updates", "New version", {"Looks on GitHub for a newer version now"}},
+    [R_CACHE] = {K_ACTION, "Storage and more", "Clear pictures",
+                 {"Frees the space saved thumbnails take on the SD card", "They come back as you browse"}},
+    [R_METER] = {K_SWITCH, "Storage and more", "Debug mode",
+                 {"A frame-rate meter in the corner, and more detail in the PC's log", "For a video's own numbers, press X while it plays"}},
+    [R_ABOUT] = {K_INFO, "Storage and more", "About", {NULL}},
 };
 
 // Soundtrack languages offered (codes as YouTube uses them).
@@ -136,11 +122,10 @@ static const char* remote_name(const char* kind) {
     return "the internet";
 }
 
-static void away_text(char* out, size_t cap, bool long_form) {
-    (void)long_form;
+static void away_text(char* out, size_t cap) {
     const char* k = g_config.remote_kind;
     const char* how = strcmp(k, "tailscale") == 0 ? "Tailscale" : k[0] ? "Cloudflare" : "";
-    if (net_using_remote()) snprintf(out, cap, "In use now%s%s", how[0] ? " \xC2\xB7 " : "", how);
+    if (net_using_remote()) snprintf(out, cap, "In use%s%s", how[0] ? " \xC2\xB7 " : "", how);
     else if (g_config.remote[0]) snprintf(out, cap, "Ready%s%s", how[0] ? " \xC2\xB7 " : "", how);
     else if (g_server.online && strcmp(g_server.remote_state, "starting") == 0) snprintf(out, cap, "Starting...");
     else if (g_server.online && strcmp(g_server.remote_state, "error") == 0) snprintf(out, cap, "Not working");
@@ -162,12 +147,13 @@ static const char* lang_name(const char* code) {
 
 static float s_row_y[R_COUNT];       // content y of each row
 static float s_section_y[R_COUNT];   // content y of a section title, or -1
-static float s_card_top[R_COUNT], s_card_bot[R_COUNT];  // per row: its card's extent
 static float s_content_h;
 
+static const Screen* s_back_to = &SCREEN_HOME;
+static bool s_back_down;
 static C2D_TextBuf s_buf, s_val_buf, s_top_buf;
-static Label s_title[R_COUNT], s_section[R_COUNT], s_value[R_COUNT], s_header, s_back;
-static Label s_top_section, s_top_title, s_top_bullet[MAX_BULLETS + 1], s_top_header;
+static Label s_title[R_COUNT], s_section[R_COUNT], s_value[R_COUNT], s_header;
+static Label s_top_section, s_top_title, s_top_bullet[MAX_BULLETS + 1], s_top_foot;
 static int s_top_nbullets;
 static Spring s_knob[R_COUNT];  // switch knobs, 0 = off, 1 = on
 static Spring s_hl, s_vol;
@@ -178,7 +164,6 @@ static int s_focus;
 #define EGG_H 92.0f
 static float s_egg_y;  // content y of the line
 static Label s_egg;
-static float s_focus_t = 1.0f;  // top-screen text fade, 0 -> 1
 static float s_repeat_at;
 static int s_repeat_dir;
 static bool s_dragging, s_slider_drag;
@@ -286,7 +271,7 @@ static void opt_note(int r, int i, char* out, size_t cap) {
         i = QUALITY_ORDER[i];
         if (i == QUALITY_AUTO) snprintf(out, cap, "picks for you");
         else if (i == QUALITY_AUDIO) snprintf(out, cap, "sound only");
-        else snprintf(out, cap, "400\xC3\x97" "225 \xC2\xB7 %s%d fps", "", QUALITY[i].fps);
+        else snprintf(out, cap, "%d fps", QUALITY[i].fps);
     } else if (r == R_AUDIO && i == 0) {
         snprintf(out, cap, "%s", lang_name(g_console_lang));
     }
@@ -334,32 +319,27 @@ static int opt_bullets(int r, int i, char out[][112], int max) {
         const QualityDef* q = &QUALITY[i];
         if (i == QUALITY_AUTO) {
             B("Starts at Standard, or High on fast Wi-Fi");
-            B("Switches to Data saver if a video keeps stopping");
-            B("Picture: 400\xC3\x97" "225 (fills the top screen), up to 30 fps");
+            B("Steps down if a video keeps stopping");
         } else if (i == QUALITY_AUDIO) {
-            B("Just the sound: the top screen shows the video's picture");
+            B("Just the sound, with the video's picture on the screen");
             B("Starts sooner, and keeps going on weak Wi-Fi");
-            B("About %d MB an hour, a sixth of Standard", q->mb_hour);
-            B("Good for music, podcasts and talks");
+            B("About %d MB an hour", q->mb_hour);
         } else {
-            B("Picture: 400\xC3\x97" "225 (fills the top screen), up to %d fps", q->fps);
-            B("Made from YouTube's %dp version", q->source);
+            B("Up to %d fps, made from YouTube's %dp version", q->fps, q->source);
             B("Up to %.1f Mbps, about %d MB an hour", q->mbps, q->mb_hour);
             B("%s", i == QUALITY_LOW    ? "For weak Wi-Fi, hotspots, or away from home"
-                    : i == QUALITY_STD  ? "Sharp on the 3DS screen. Needs ordinary home Wi-Fi"
-                    : i == QUALITY_HIGH ? "Sharpened, cleanest in fast and dark scenes"
-                    : i == QUALITY_ULTRA ? "60 fps when the video has it, sharpened. Strong Wi-Fi"
-                                         : "The sharpest it gets, 60 fps when it can. Strong Wi-Fi, a busy PC");
+                    : i == QUALITY_STD  ? "Sharp on this screen, on ordinary home Wi-Fi"
+                    : i == QUALITY_HIGH ? "Cleaner in fast and dark scenes"
+                    : i == QUALITY_ULTRA ? "For strong Wi-Fi"
+                                         : "The sharpest it gets. Strong Wi-Fi, and work for the PC");
         }
     } else if (r == R_THEME) {
         B("%s", THEMES[i].blurb);
-        if (i == 0) B("Uses your accent colour");
     } else if (r == R_AUDIO) {
-        if (i == 0) B("Follows the 3DS's language: %s", lang_name(g_console_lang));
-        else if (i == 1) B("Always the soundtrack the video was made with");
-        else B("%s when a video has a %s soundtrack", LANGS[i].name, LANGS[i].name);
-        B("Videos without that language play their own soundtrack");
-        B("Applies to every video, from the next one you play");
+        if (i == 0) B("The 3DS's language: %s", lang_name(g_console_lang));
+        else if (i == 1) B("Always the one the video was made with");
+        else B("%s when a video has it", LANGS[i].name);
+        if (i != 1) B("Other videos play their own soundtrack");
     } else if (r == R_SKIPS) {
         B("ZL and ZR jump %d seconds back and ahead", SHORT_SKIPS[i]);
         B("So do Left and Right on the +Control Pad");
@@ -368,12 +348,11 @@ static int opt_bullets(int r, int i, char out[][112], int max) {
     } else if (r == R_DIM) {
         char t[24];
         dim_name(DIM_SECS[i], t, sizeof t);
-        if (i == 0) B("The bottom screen stays bright");
-        else B("Dims after %s without a press", t);
+        if (i == 0) B("It stays bright");
+        else B("After %s", t);
     } else if (r == R_SBMODE) {
-        static const char* what[] = {"Jumps over the part by itself, with a note saying so",
-                                     "Shows a prompt over the video: START skips the part",
-                                     "Only shows the parts on the seek bar", "SponsorBlock isn't used"};
+        static const char* what[] = {"They're skipped, with a note saying so", "It asks, and START skips", "They only show on the seek bar",
+                                     "SponsorBlock isn't used"};
         B("%s", what[i]);
     } else if (r == R_SBCATS) {
         static const char* what[SB_CAT_COUNT] = {"Paid promotions and sponsor reads", "Unpaid plugs: merch, Patreon, other channels",
@@ -381,7 +360,6 @@ static int opt_bullets(int r, int i, char out[][112], int max) {
                                                  "Credits and end cards", "Recaps of earlier episodes and previews",
                                                  "Talking parts in music videos", "Tangents that aren't the main content"};
         B("%s", what[i]);
-        B("A turns it on or off \xC2\xB7 B when done");
     }
 #undef B
     return n;
@@ -390,13 +368,13 @@ static int opt_bullets(int r, int i, char out[][112], int max) {
 static void update_text(char* out, size_t cap) {
     const UpdateInfo* up = update_info();
     switch (up->state) {
-        case UPD_CHECKING: snprintf(out, cap, "Checking..."); break;
-        case UPD_DOWNLOADING: snprintf(out, cap, "Downloading %d%%", (int)(up->progress * 100)); break;
-        case UPD_READY: snprintf(out, cap, "Ready, press A to restart"); break;
+        case UPD_CHECKING: snprintf(out, cap, "Looking"); break;
+        case UPD_DOWNLOADING: snprintf(out, cap, "Getting it: %d%%", (int)(up->progress * 100)); break;
+        case UPD_READY: snprintf(out, cap, "Ready: restart"); break;
         case UPD_CURRENT: snprintf(out, cap, "Up to date"); break;
-        case UPD_FAILED: snprintf(out, cap, "%s", up->error); break;
-        case UPD_OFF: snprintf(out, cap, "Not for Homebrew Launcher builds"); break;
-        default: out[0] = 0; break;
+        case UPD_FAILED: snprintf(out, cap, "Try again"); break;
+        case UPD_OFF: snprintf(out, cap, "Once installed"); break;
+        default: snprintf(out, cap, "Check now"); break;
     }
 }
 
@@ -407,36 +385,32 @@ static void build_values(void) {
         t[0] = 0;
         switch (r) {
             case R_VOLUME: snprintf(t, sizeof t, "%d%%", g_config.sound_volume); break;
-            case R_ACCENT: snprintf(t, sizeof t, "%s", ACCENTS[accent_index()].name); break;
             case R_THEME:
             case R_QUALITY:
             case R_AUDIO:
             case R_SKIPS:
             case R_SKIPL:
+            case R_SBMODE:
+            case R_SBCATS:
             case R_DIM: opt_value(r, t, sizeof t); break;
             case R_ACCOUNT: snprintf(t, sizeof t, "%s", s_account); break;
             case R_SERVER:
-                if (!g_server.checked) snprintf(t, sizeof t, "Checking...");
-                else if (!g_server.online) snprintf(t, sizeof t, "Offline");
-                else snprintf(t, sizeof t, "Online \xC2\xB7 v%s%s", g_server.version,
-                              update_info()->state == UPD_READY ? " \xC2\xB7 update ready"
-                              : update_info()->state == UPD_CURRENT ? " \xC2\xB7 up to date" : "");
+                snprintf(t, sizeof t, "%s", !g_server.checked ? "Looking" : g_server.online ? "Connected" : "Not found");
                 break;
-            case R_AWAY: away_text(t, sizeof t, false); break;
+            case R_AWAY: away_text(t, sizeof t); break;
             case R_ADDRESS:
-                if (net_using_remote()) snprintf(t, sizeof t, "Away: over the internet");
+                if (net_using_remote()) snprintf(t, sizeof t, "Over the internet");
                 else snprintf(t, sizeof t, "%s:%d", g_config.host, g_config.port);
                 break;
             case R_CHECKUPD: update_text(t, sizeof t); break;
             case R_CACHE:
                 if (s_cache_bytes >= 0) snprintf(t, sizeof t, "%.1f MB", (double)s_cache_bytes / (1024.0 * 1024.0));
                 break;
-            case R_ABOUT: snprintf(t, sizeof t, "%s (%u)", APP_VERSION, g_app_build); break;
+            case R_ABOUT: snprintf(t, sizeof t, "%s", APP_VERSION); break;
             default: break;
         }
-        if (r == R_ACCENT) continue;  // shown as swatches, named on the top screen
-        float max_w = (r == R_CHECKUPD || r == R_SERVER) ? 170 : 140;
-        if (!t[0] || !label_make(&s_value[r], s_val_buf, F_META, t, max_w, 1)) s_value[r].valid = false;
+        float max_w = CARD_W - 28 - s_title[r].w - 34 - (r == R_ACCOUNT ? 28 : 0);
+        if (!t[0] || !label_make(&s_value[r], s_val_buf, F_HEAD, t, max_w, 1)) s_value[r].valid = false;
     }
     const UpdateInfo* up = update_info();
     s_shown_update = up->state;
@@ -450,97 +424,76 @@ static void build_top(void) {
     int n = 0;
 #define B(...) (n <= MAX_BULLETS ? (void)snprintf(b[n++], 112, __VA_ARGS__) : (void)0)
     if (s_focus == R_ABOUT) {
-        B("Version %s, build %u", APP_VERSION, g_app_build);
-        B("Server %s, yt-dlp %s", g_server.version[0] ? g_server.version : "offline",
-          g_server.ytdlp[0] ? g_server.ytdlp : "unknown");
-        B("Part of the Soft apps for the 3DS");
-        B("Sounds by Kenney (kenney.nl), free to use");
+        B("Popcorn & Play %s, build %u", APP_VERSION, g_app_build);
+        if (g_server.online) B("The PC runs %s, with yt-dlp %s", g_server.version, g_server.ytdlp);
+        B("github.com/ShadowsDistant/popcorn-and-play");
+        B("Sounds by Kenney, lettering Fredoka");
     } else if (s_focus == R_AWAY) {
         const char* how = remote_name(g_config.remote_kind);
         if (net_using_remote()) {
-            B("In use now: you're away from home, connected through %s", how);
-            B("Everything works as it does at home (it may load a little slower)");
+            B("In use now, through %s", how);
+            B("Everything works as at home, perhaps a little slower");
         } else if (g_config.remote[0]) {
-            B("Ready: Popcorn & Play keeps working when you leave home, through %s", how);
-            B("When the home address doesn't answer, it switches by itself");
-            B("It needs the PC on, with Popcorn & Play Server running");
+            B("Ready: videos keep playing on any Wi-Fi, through %s", how);
+            B("It switches by itself. Leave the PC on");
             if (g_server.online && strcmp(g_server.remote_state, "error") == 0)
                 B("The PC says: %s", g_server.remote_error[0] ? g_server.remote_error : "the tunnel isn't working");
         } else if (g_server.online && strcmp(g_server.remote_state, "starting") == 0) {
-            B("Starting on the PC (%s): ready in a moment", how);
+            B("Starting on the PC: ready in a moment");
         } else if (g_server.online && strcmp(g_server.remote_state, "error") == 0) {
-            B("Set up on the PC (%s), but not working right now", how);
+            B("Set up on the PC, but not working right now");
             if (g_server.remote_error[0]) B("The PC says: %s", g_server.remote_error);
         } else {
-            B("Not set up: Popcorn & Play only works on your home Wi-Fi");
-            B("To use it anywhere, open Popcorn & Play Server's dashboard on the PC");
-            B("and turn on Remote access (Tailscale or a Cloudflare tunnel)");
+            B("Not set up: videos only play on your home Wi-Fi");
+            B("To watch anywhere, open the dashboard on the PC and turn on Watch away from home");
         }
     } else if (s_focus == R_SERVER) {
         if (g_server.online) {
-            B("Online: Popcorn & Play Server %s", g_server.version);
-            B("At %s%s", net_using_remote() ? "its internet address" : g_config.host,
-              net_using_remote() ? " (away from home)" : "");
-            B("yt-dlp %s, ffmpeg %s", g_server.ytdlp, g_server.ffmpeg);
-            if (update_info()->state == UPD_READY) B("An update is installed: press START to restart");
-            else if (update_info()->state == UPD_CURRENT) B("This app is up to date");
+            B("Connected%s", net_using_remote() ? " over the internet" : " on your home Wi-Fi");
+            B("The PC runs version %s", g_server.version);
         } else {
-            B("Can't reach the server: %s", g_server.error[0] ? g_server.error : "no answer");
-            B("Is the PC on, with Popcorn & Play Server running (icon by the clock)?");
-            B("Is this 3DS on the same Wi-Fi as the PC?");
-        }
-    } else if (d->kind == K_CHOICE) {
-        n = opt_bullets(s_focus, opt_current(s_focus), b, MAX_BULLETS);
-        if (s_focus == R_THEME || s_focus == R_AUDIO || s_focus == R_SKIPS || s_focus == R_SKIPL || s_focus == R_DIM || s_focus == R_SBMODE ||
-            s_focus == R_SBCATS) {
-            // The row's own explanation first, then the current option's.
-            char mine[MAX_BULLETS + 1][112];
-            int m = 0;
-            for (int i = 0; i < MAX_BULLETS && d->bullets[i]; i++) snprintf(mine[m++], 112, "%s", d->bullets[i]);
-            for (int i = 0; i < n && m <= MAX_BULLETS; i++) snprintf(mine[m++], 112, "%s", b[i]);
-            n = m > MAX_BULLETS ? MAX_BULLETS : m;
-            memcpy(b, mine, sizeof b);
+            B("%s", g_server.error[0] ? g_server.error : "No answer from your PC");
+            B("Is it on, with Popcorn & Play running by the clock?");
+            B("At home, is this 3DS on the same Wi-Fi?");
         }
     } else {
         for (int i = 0; i < MAX_BULLETS && d->bullets[i]; i++) B("%s", d->bullets[i]);
+        if (d->kind == K_CHOICE) {
+            char now[MAX_BULLETS][112];
+            int m = opt_bullets(s_focus, opt_current(s_focus), now, s_focus == R_SBCATS ? 0 : MAX_BULLETS);
+            for (int i = 0; i < m; i++) B("%s", now[i]);
+        }
         if (s_focus == R_ACCOUNT) {
             if (s_handle[0]) B("Now: %s (%s)", s_account, s_handle);
             else B("Now: %s", s_account);
         }
         if (s_focus == R_ACCENT) {
             B("Now: %s", ACCENTS[accent_index()].name);
-            if (theme_index()) B("A theme is on, so its own colours are used");
+            if (theme_index()) B("The background you picked brings its own");
         }
+        if (s_focus == R_CHECKUPD && update_info()->state == UPD_FAILED) B("Last time: %s", update_info()->error);
     }
 #undef B
     if (n > MAX_BULLETS) n = MAX_BULLETS;
-    label_make(&s_top_header, s_top_buf, F_LARGE, "Settings", 260, 1);
-    label_make(&s_top_section, s_top_buf, F_META, d->section, 260, 1);
-    label_make(&s_top_title, s_top_buf, F_TITLE, d->title, 352, 1);
+    label_make(&s_top_title, s_top_buf, F_HUGE, d->title, 230, 1);
+    label_make(&s_top_section, s_top_buf, F_META, d->section, 340 - s_top_title.w - 12, 1);
     s_top_nbullets = n;
-    for (int i = 0; i < n; i++) label_make(&s_top_bullet[i], s_top_buf, F_BODY, b[i], 340, 1);
+    for (int i = 0; i < n; i++) label_make(&s_top_bullet[i], s_top_buf, F_BODY, b[i], 326, 2);
+    char foot[96];
+    if (update_info()->state == UPD_READY) snprintf(foot, sizeof foot, "A new version is ready: press START to restart.");
+    else snprintf(foot, sizeof foot, "Version %s. Changes are saved right away.", APP_VERSION);
+    label_make(&s_top_foot, s_top_buf, F_META, foot, 330, 1);
 }
 
 static void layout(void) {
     float y = CONTENT_TOP;
     const char* section = NULL;
-    int card_start = 0;
-    for (int r = 0; r <= R_COUNT; r++) {
-        bool new_section = r == R_COUNT || !section || strcmp(section, ROWS[r].section) != 0;
-        if (new_section && section) {  // close the previous card
-            for (int k = card_start; k < r; k++) {
-                s_card_top[k] = s_row_y[card_start];
-                s_card_bot[k] = y;
-            }
-            y += GAP;
-        }
-        if (r == R_COUNT) break;
+    for (int r = 0; r < R_COUNT; r++) {
         s_section_y[r] = -1;
-        if (new_section) {
+        if (!section || strcmp(section, ROWS[r].section) != 0) {
             section = ROWS[r].section;
             s_section_y[r] = y;
             y += SECTION_H;
-            card_start = r;
         }
         s_row_y[r] = y;
         y += ROW_H;
@@ -553,11 +506,10 @@ static void layout(void) {
 static void build_static(void) {
     C2D_TextBufClear(s_buf);
     label_make(&s_header, s_buf, F_LARGE, "Settings", 200, 1);
-    label_make(&s_back, s_buf, F_SMALL, "Back", 80, 1);
     label_make(&s_egg, s_buf, F_SMALL, "for Puddles", 200, 1);
     for (int r = 0; r < R_COUNT; r++) {
-        label_make(&s_title[r], s_buf, F_BODY, ROWS[r].title, 180, 1);
-        if (s_section_y[r] >= 0) label_make(&s_section[r], s_buf, F_SMALL, ROWS[r].section, 200, 1);
+        label_make(&s_title[r], s_buf, F_TITLE, ROWS[r].title, 190, 1);
+        if (s_section_y[r] >= 0) label_make(&s_section[r], s_buf, F_HEAD, ROWS[r].section, 200, 1);
         else s_section[r].valid = false;
     }
 }
@@ -599,7 +551,7 @@ static void cache_done(void* arg) {
     if (j->clear) {
         char msg[64];
         snprintf(msg, sizeof msg, "Cleared %.1f MB of thumbnails", (double)j->bytes / (1024.0 * 1024.0));
-        app_toast(msg, ui_ic_check_idx, TH_POSITIVE);
+        app_toast(msg, ui_ic_check_idx, TH_INK_GOOD);
         s_cache_bytes = 0;
     } else {
         s_cache_bytes = j->bytes;
@@ -676,8 +628,8 @@ static void clear_history_run(void* arg, NetCtx* net) {
 }
 
 static void clear_history_done(void* arg) {
-    if (*(bool*)arg) app_toast("Watch history cleared", ui_ic_check_idx, TH_POSITIVE);
-    else app_toast("Couldn't reach the server", ui_ic_alert_idx, TH_CAUTION);
+    if (*(bool*)arg) app_toast("Watch history cleared", ui_ic_check_idx, TH_INK_GOOD);
+    else app_toast("Couldn't reach the server", ui_ic_alert_idx, TH_INK_WARN);
     free(arg);
 }
 
@@ -753,14 +705,15 @@ static void pick_labels(void) {
     char t[96];
     for (int i = 0; i < n && i < 16; i++) {
         opt_name(s_picker, i, t, sizeof t);
-        label_make(&s_pick_label[i], s_pick_buf, F_BODY, t, 160, 1);
+        label_make(&s_pick_label[i], s_pick_buf, F_TITLE, t, 220, 1);
         opt_note(s_picker, i, t, sizeof t);
-        if (!t[0] || !label_make(&s_pick_note[i], s_pick_buf, F_META, t, 110, 1)) s_pick_note[i].valid = false;
+        if (!t[0] || !label_make(&s_pick_note[i], s_pick_buf, F_META, t, 112, 1)) s_pick_note[i].valid = false;
     }
-    label_make(&s_pick_title, s_pick_buf, F_TITLE, ROWS[s_picker].title, 352, 1);
+    opt_name(s_picker, s_pick, t, sizeof t);
+    label_make(&s_pick_title, s_pick_buf, F_HUGE, t, 330, 1);
     char b[MAX_BULLETS + 1][112];
     s_pick_nbullets = opt_bullets(s_picker, s_pick, b, MAX_BULLETS);
-    for (int i = 0; i < s_pick_nbullets; i++) label_make(&s_pick_bullet[i], s_pick_buf, F_BODY, b[i], 340, 1);
+    for (int i = 0; i < s_pick_nbullets; i++) label_make(&s_pick_bullet[i], s_pick_buf, F_BODY, b[i], 326, 2);
 }
 
 static void picker_open(int r) {
@@ -799,8 +752,8 @@ static void picker_close(bool keep) {
     build_top();
 }
 
-#define PICK_ROW 28.0f
-#define PICK_VISIBLE 7  // rows on screen; longer lists scroll
+#define PICK_ROW 34.0f
+#define PICK_VISIBLE 6  // rows on screen; longer lists scroll
 
 static int pick_shown(void) { return pick_count() < PICK_VISIBLE ? pick_count() : PICK_VISIBLE; }
 
@@ -823,7 +776,17 @@ static void pick_toggle(int i) {
     pick_labels();
 }
 
+// Up (-1) or down (1) in the list this frame: pressed, held or pushed.
+static int pick_step(const Input* in, float dt) {
+    static StickDir stick;
+    static Repeat rep;
+    stick = stick_dir(stick, in->circle.dx, in->circle.dy);
+    int dir = (in->held & KEY_DUP) || stick == STICK_UP ? -1 : (in->held & KEY_DDOWN) || stick == STICK_DOWN ? 1 : 0;
+    return repeat_step(&rep, dir, dt) ? dir : 0;
+}
+
 static bool picker_update(const Input* in, float dt) {
+    int step;
     spring_step(&s_pick_hl, dt);
     spring_step(&s_pick_show, dt);
     if (s_picker < 0) return false;
@@ -842,8 +805,7 @@ static bool picker_update(const Input* in, float dt) {
     }
     if (in->down & KEY_B) picker_close(false);
     else if (in->down & KEY_A) picker_close(true);
-    else if (in->down & (KEY_DUP | KEY_CPAD_UP)) picker_move(s_pick - 1);
-    else if (in->down & (KEY_DDOWN | KEY_CPAD_DOWN)) picker_move(s_pick + 1);
+    else if ((step = pick_step(in, dt)) != 0) picker_move(s_pick + step);
     else if (in->touch_ended && in->moved < 8) {
         int i = (int)((in->ty - pick_top() - 8) / PICK_ROW + pick_first() + 0.0001f);
         if (in->tx > 20 && in->tx < BOT_W - 20 && i >= 0 && i < pick_count()) {
@@ -857,6 +819,11 @@ static bool picker_update(const Input* in, float dt) {
     return true;
 }
 
+static void check_mark(float cx, float cy) {
+    draw_circle(cx, cy, 9, TH_INK_GOOD);
+    draw_icon(ui_ic_check_idx, cx - 7, cy - 7, 14, 0xFFFFFFFFu);
+}
+
 static void picker_draw_bottom(void) {
     if (s_picker < 0) return;
     float a = fminf(1.0f, fmaxf(0.0f, s_pick_show.x));
@@ -866,52 +833,50 @@ static void picker_draw_bottom(void) {
     int n = pick_count();
     float h = pick_shown() * PICK_ROW + 16, top = (float)pick_top() + (1.0f - a) * 12.0f;
     float first = pick_first();
-    draw_glass(16, top, BOT_W - 32, h, TH_RADIUS_LG, GLASS_THICK);
-    draw_rrect(22, top + 8 + (s_pick_hl.x - first) * PICK_ROW, BOT_W - 44, PICK_ROW, 9, TH_FILL_SELECTED);
+    draw_card(16, top, BOT_W - 32, h, TH_R_CARD);
     for (int i = 0; i < n && i < 16; i++) {
         float y = top + 8 + (i - first) * PICK_ROW;
         if (y < top + 2 || y > top + h - PICK_ROW - 2) continue;  // outside the window
+        float lit = fmaxf(0.0f, 1.0f - fabsf(s_pick_hl.x - (float)i)), cy = y + (PICK_ROW - 4) * 0.5f + 1;
+        if (lit > 0.02f) {
+            draw_set_alpha(old * a * lit);
+            draw_row(23, y + 1, BOT_W - 46, PICK_ROW - 4, 1);
+            draw_set_alpha(old * a);
+        }
         float x = 34;
         if (s_picker == R_THEME && i > 0) {
-            draw_circle(x + 6, y + PICK_ROW * 0.5f, 7, THEMES[i].bg);
-            draw_circle(x + 6, y + PICK_ROW * 0.5f, 3.5f, THEMES[i].fill);
-            x += 20;
+            draw_circle(x + 7, cy, 8, THEMES[i].bg);
+            draw_circle(x + 7, cy, 4, THEMES[i].fill);
+            x += 22;
         }
-        label_draw(&s_pick_label[i], x, y + (PICK_ROW - s_pick_label[i].h) * 0.5f, TH_GLASS_LABEL);
-        if (s_pick_note[i].valid)
-            label_draw_right(&s_pick_note[i], BOT_W - 58, y + (PICK_ROW - s_pick_note[i].h) * 0.5f,
-                             TH_GLASS_LABEL_SECONDARY);
-        if (pick_multi(s_picker)) {  // a check box per option
-            bool on = (g_config.sb_cats >> i) & 1;
-            float bx = BOT_W - 54, by = y + (PICK_ROW - 18) * 0.5f;
-            if (on) draw_rrect(bx, by, 18, 18, 5, acc_fill());
-            else draw_rring(bx, by, 18, 18, 5, 0x80FFFFFFu, 0x50FFFFFFu);
-            if (on) draw_icon(ui_ic_check_idx, bx + 1, by + 1, 16, TH_ON_ACCENT);
+        label_draw(&s_pick_label[i], x, cy - s_pick_label[i].h * 0.5f, TH_INK);
+        if (s_pick_note[i].valid) label_draw_right(&s_pick_note[i], BOT_W - 58, cy - s_pick_note[i].h * 0.5f, TH_INK_SOFT);
+        if (pick_multi(s_picker)) {
+            if ((g_config.sb_cats >> i) & 1) check_mark(BOT_W - 42, cy);
+            else draw_rring(BOT_W - 51, cy - 9, 18, 18, 9, TH_INK_FAINT, TH_INK_FAINT);
         } else if (i == s_pick_was) {
-            draw_icon(ui_ic_check_idx, BOT_W - 52, y + (PICK_ROW - 16) * 0.5f, 16, acc());
+            check_mark(BOT_W - 42, cy);
         }
     }
+    draw_scrollbar(BOT_W - 13, top + 4, h - 8, n * PICK_ROW + 8, first * PICK_ROW);
     draw_set_alpha(old);
 }
 
 static void draw_bullets(const Label* l, int n, float x, float y) {
     for (int i = 0; i < n; i++) {
-        float ly = y + i * 19;
-        draw_circle(x + 3, ly + l[i].h * 0.5f + 1, 2.2f, acc());
-        label_draw(&l[i], x + 12, ly, TH_GLASS_LABEL_SECONDARY);
+        draw_circle(x + 3, y + 10, 2.6f, TH_INK_VALUE);
+        label_draw(&l[i], x + 14, y, TH_INK);
+        y += l[i].h + 3;
     }
 }
 
-static void picker_draw_top(void) {
-    if (s_picker < 0) return;
-    backdrop_part(true, 0, 80, TOP_W, 136, 1, 1);
-    draw_glass(14, 84, TOP_W - 28, 126, TH_RADIUS_LG, GLASS_REGULAR);
-    label_draw(&s_pick_title, 28, 94, TH_GLASS_LABEL);
-    draw_bullets(s_pick_bullet, s_pick_nbullets, 30, 122);
-    if (s_picker == R_THEME) {
-        draw_rrect(TOP_W - 110, 96, 40, 12, 6, acc_glass());
-        draw_rrect(TOP_W - 64, 99, 30, 6, 3, acc());
-    }
+// The card on the top screen: a name, what it belongs to, and what it does.
+static void draw_explained(const Label* title, const Label* section, const Label* bullets, int n) {
+    draw_card(14, 10, TOP_W - 28, 204, TH_R_CARD);
+    label_draw(title, 30, 18, TH_INK);
+    if (section) label_draw_right(section, TOP_W - 30, 28, TH_INK_FAINT);
+    draw_rect(30, 50, TOP_W - 60, 1, TH_INK_LINE);
+    draw_bullets(bullets, n, 30, 60);
 }
 
 static void activate(int r) {
@@ -930,14 +895,13 @@ static void activate(int r) {
     if (r == R_SERVER) {
         sfx_play(SFX_SELECT);
         app_check_server();
-        update_check();
-        app_toast("Checking the server", ui_ic_server_idx, acc());
+        app_toast("Looking for your PC", ui_ic_server_idx, acc_fill());
         return;
     }
     if (r == R_AWAY) {  // check now (the server says what's set up)
         sfx_play(SFX_SELECT);
         app_check_server();
-        app_toast("Checking with the PC", ui_ic_server_idx, acc());
+        app_toast("Asking your PC", ui_ic_server_idx, acc_fill());
         return;
     }
     if (r == R_ADDRESS) {
@@ -970,25 +934,22 @@ static void focus(int r) {
     sfx_play(SFX_MOVE);
     s_focus = r;
     spring_to(&s_hl, s_row_y[r]);
-    s_focus_t = 0.0f;
     build_top();
     // Keep the row (and its section title) visible.
-    float top = (s_section_y[r] >= 0 ? s_section_y[r] : s_row_y[r]) - 4;
-    float bot = s_row_y[r] + ROW_H + 6;
+    float top = s_section_y[r] >= 0 ? s_section_y[r] : s_row_y[r] - 4;
+    float bot = s_row_y[r] + ROW_H + 4;
     if (top < s_scroll.pos + HEADER_H) scroller_scroll_to(&s_scroll, top - HEADER_H);
     else if (bot > s_scroll.pos + BOT_H) scroller_scroll_to(&s_scroll, bot - BOT_H);
 }
 
 // ---- geometry of the controls (content coordinates) ----------------------------------------
 
-#define SW_W 36.0f
-#define SW_H 22.0f
-#define SL_X0 128.0f
-#define SL_X1 254.0f
-#define DOT_R 6.0f
+#define SL_X0 104.0f
+#define SL_X1 238.0f
+#define DOT_R 6.5f
 #define DOT_STEP 17.0f
 
-static float dot_x(int i) { return CARD_X + CARD_W - 14 - DOT_R - (float)(ACCENT_COUNT - 1 - i) * DOT_STEP; }
+static float dot_x(int i) { return CARD_X + CARD_W - 15 - DOT_R - (float)(ACCENT_COUNT - 1 - i) * DOT_STEP; }
 
 // ---- Puddles ------------------------------------------------------------------------------
 
@@ -996,19 +957,33 @@ static void egg_draw_bottom(float base) {
     float cy = base + s_egg_y;
     if (cy < -30 || cy > BOT_H + 30) return;
     float x = (BOT_W - (s_egg.w + 14.0f)) * 0.5f, hy = cy;
-    u32 c = col_fade(acc(), 0.7f * draw_alpha());
-    draw_circle(x + 2.6f, hy - 1.2f, 2.6f, col_fade(acc(), 0.7f));  // a small heart
-    draw_circle(x + 7.4f, hy - 1.2f, 2.6f, col_fade(acc(), 0.7f));
+    u32 c = col_fade(TH_GOLD, 0.8f * draw_alpha());
+    draw_circle(x + 2.6f, hy - 1.2f, 2.6f, col_fade(TH_GOLD, 0.8f));  // a small heart
+    draw_circle(x + 7.4f, hy - 1.2f, 2.6f, col_fade(TH_GOLD, 0.8f));
     C2D_DrawTriangle(x + 0.1f, hy - 0.4f, c, x + 9.9f, hy - 0.4f, c, x + 5.0f, hy + 5.0f, c, 0.5f);
-    label_draw(&s_egg, x + 14.0f, cy - s_egg.h * 0.5f, TH_LABEL_TERTIARY);
+    label_draw(&s_egg, x + 14.0f, cy - s_egg.h * 0.5f, TH_LIGHT_SOFT);
 }
 
 // ---- screen -------------------------------------------------------------------------------
 
+void settings_open(const Screen* back) {
+    s_back_to = back;
+    s_focus = R_ACCOUNT;
+    s_scroll.pos = 0;
+    if (back == &SCREEN_TITLE) app_curtain(&SCREEN_SETTINGS, NULL);
+    else app_set_screen(&SCREEN_SETTINGS);
+}
+
+static void go_back(void) {
+    sfx_play(SFX_BACK);
+    if (s_back_to == &SCREEN_TITLE) app_curtain(s_back_to, NULL);
+    else app_set_screen(s_back_to);
+}
+
 static void enter(void) {
     if (!s_built) {
-        s_buf = C2D_TextBufNew(1024);
-        s_val_buf = C2D_TextBufNew(512);
+        s_buf = C2D_TextBufNew(1280);
+        s_val_buf = C2D_TextBufNew(768);
         s_top_buf = C2D_TextBufNew(1024);
         scroller_init(&s_scroll, BOT_H);
         s_built = true;
@@ -1017,11 +992,8 @@ static void enter(void) {
     build_static();
     for (int r = 0; r < R_COUNT; r++) spring_init(&s_knob[r], switch_value(r) ? 1.0f : 0.0f, TH_SPRING_SNAPPY);
     spring_init(&s_vol, (float)g_config.sound_volume, TH_SPRING_FOLLOW);
-    s_focus = R_ACCOUNT;
     spring_init(&s_hl, s_row_y[s_focus], TH_SPRING_SNAPPY);
     scroller_set_range(&s_scroll, 0.0f, fmaxf(0.0f, s_content_h - BOT_H));
-    s_scroll.pos = 0;
-    s_focus_t = 1.0f;
     build_values();
     build_top();
     cache_job(false);  // size of the thumbnail cache, for its row
@@ -1074,7 +1046,6 @@ static void update(const Input* in, float dt) {
     spring_step(&s_vol, dt);
     spring_step(&s_hl, dt);
     scroller_step(&s_scroll, dt);
-    s_focus_t = fminf(1.0f, s_focus_t + dt / TH_DURATION_FAST);
 
     if (s_dirty && g_time - s_dirty_at > 0.8f) {  // save once the user stops fiddling
         config_save_async();
@@ -1085,12 +1056,23 @@ static void update(const Input* in, float dt) {
     if (up->state != s_shown_update || (int)(up->progress * 100) != s_shown_pct || shown_online != g_server.online) {
         shown_online = g_server.online;
         build_values();
+        build_top();
     }
 
     if (in->down & (KEY_B | KEY_SELECT)) {
-        sfx_play(SFX_CLOSE);
-        app_set_screen(&SCREEN_HOME);
+        go_back();
         return;
+    }
+    if (in->down & (KEY_L | KEY_R)) {  // the group before, or after
+        int r = s_focus, d = in->down & KEY_R ? 1 : -1;
+        if (d < 0)
+            while (r > 0 && s_section_y[r] < 0) r--;  // this group's first, unless already on it
+        if (d > 0 || r == s_focus)
+            for (r += d; r > 0 && r < R_COUNT && s_section_y[r] < 0;) r += d;
+        if (r >= 0 && r < R_COUNT) {
+            focus(r);
+            scroller_scroll_to(&s_scroll, s_section_y[r] - HEADER_H);
+        }
     }
     if (in->down & KEY_START) update_restart();
     if (in->down & KEY_A) {
@@ -1119,9 +1101,18 @@ static void update(const Input* in, float dt) {
     }
 
     // Touch: drag to scroll, drag the volume knob, tap rows and controls.
+    bool on_back = in->tx < BACK_X + BACK_W + 4 && in->ty < BACK_Y + BACK_H + 4;
+    if (in->touch_began) s_back_down = on_back;
+    if (in->touch_ended && s_back_down) {
+        s_back_down = false;
+        if (on_back) {
+            go_back();
+            return;
+        }
+    }
     if (in->touch_began) {
         float cy = in->ty + s_scroll.pos;
-        int r = row_at(cy);
+        int r = in->ty < HEADER_H ? -1 : row_at(cy);
         s_slider_drag = r == R_VOLUME && in->tx >= SL_X0 - 12;
         s_dragging = !s_slider_drag;
         if (s_slider_drag) {
@@ -1140,12 +1131,7 @@ static void update(const Input* in, float dt) {
             scroller_touch_end(&s_scroll);
             if (in->moved <= 5) {
                 float cy = in->ty + s_scroll.pos;
-                int r = row_at(cy);
-                if (in->ty < HEADER_H && in->tx > BOT_W - 90) {
-                    sfx_play(SFX_CLOSE);
-                    app_set_screen(&SCREEN_HOME);
-                    return;
-                }
+                int r = in->ty < HEADER_H ? -1 : row_at(cy);
                 if (r >= 0) {
                     if (r != s_focus) focus(r);
                     touch_control(r, in->tx, cy, true);
@@ -1158,98 +1144,68 @@ static void update(const Input* in, float dt) {
 
 // ---- drawing ------------------------------------------------------------------------------
 
-static void draw_switch(float x, float y, float k) {
-    u32 track = col_mix(TH_FILL_1, TH_TOGGLE_ON, k);
-    draw_rrect(x, y, SW_W, SW_H, SW_H * 0.5f, track);
-    float kx = x + 2 + k * (SW_W - SW_H);
-    draw_shadow(kx + 1, y + 3, SW_H - 4, SW_H - 4, 0.2f, 0x66000000u);
-    draw_circle(kx + (SW_H - 4) * 0.5f, y + SW_H * 0.5f, (SW_H - 4) * 0.5f, TH_KNOB);
-}
-
 static void draw_slider(float y, float v) {
-    float cy = y + ROW_H * 0.5f;
-    float k = v / 100.0f;
-    float kx = SL_X0 + k * (SL_X1 - SL_X0);
-    draw_rrect(SL_X0, cy - 2, SL_X1 - SL_X0, 4, 2, TH_FILL_1);
-    if (kx > SL_X0 + 1) draw_rrect(SL_X0, cy - 2, kx - SL_X0, 4, 2, g_config.sound_on ? acc_fill() : TH_FILL_2);
-    draw_shadow(kx - 6, cy - 5, 12, 12, 0.2f, 0x66000000u);
-    draw_circle(kx, cy, 8, TH_KNOB);
+    float cy = y + ROW_BOX * 0.5f, k = v / 100.0f, kx = SL_X0 + k * (SL_X1 - SL_X0);
+    draw_track(SL_X0, cy - 3.5f, SL_X1 - SL_X0, 7, k, g_config.sound_on ? 0xFF1A82E6u : TH_INK_FAINT, true);
+    draw_shadow(kx - 8, cy - 6, 16, 16, 0.2f, 0x70000000u);
+    draw_circle(kx, cy, 9, 0xFFFFFFFFu);
+    draw_rring(kx - 9, cy - 9, 18, 18, 9, 0x30000000u, 0x60000000u);
 }
 
 static void draw_bottom(void) {
     backdrop_fill(false);
     float base = -s_scroll.pos;
-    // Cards first, then the highlight, then the rows on top.
-    for (int r = 0; r < R_COUNT; r++) {
-        if (s_section_y[r] < 0) continue;
-        float top = base + s_card_top[r], bot = base + s_card_bot[r];
-        if (bot < 0 || top > BOT_H) continue;
-        label_draw(&s_section[r], CARD_X + 12, base + s_section_y[r] + 10, TH_LABEL_TERTIARY);
-        draw_rrect(CARD_X, top, CARD_W, bot - top, TH_RADIUS_LG, TH_BG_RAISED);
-    }
-    float hy = base + s_hl.x;
-    draw_rrect(CARD_X + 4, hy + 3, CARD_W - 8, ROW_H - 6, 11, TH_FILL_SELECTED);
-
     for (int r = 0; r < R_COUNT; r++) {
         float y = base + s_row_y[r];
-        if (y + ROW_H < 0 || y > BOT_H) continue;
-        if (y > base + s_card_top[r] + 1) draw_rect(CARD_X + 14, y, CARD_W - 28, 1, TH_SEPARATOR);
+        if (s_section_y[r] >= 0 && base + s_section_y[r] > -20 && base + s_section_y[r] < BOT_H)
+            label_draw_light(&s_section[r], CARD_X + 6, base + s_section_y[r] + 6, TH_LIGHT_SOFT);
+        if (y + ROW_H < HEADER_H - 8 || y > BOT_H) continue;
         const RowDef* d = &ROWS[r];
-        u32 title_c = d->kind == K_ACTION ? acc() : TH_LABEL;
-        if (r == R_VOLUME && !g_config.sound_on) title_c = TH_LABEL_TERTIARY;
-        label_draw(&s_title[r], CARD_X + 14, y + (ROW_H - s_title[r].h) * 0.5f, title_c);
-        float right = CARD_X + CARD_W - 14;
+        float lit = fmaxf(0.0f, 1.0f - fabsf(s_hl.x - s_row_y[r]) / ROW_H), cy = y + ROW_BOX * 0.5f;
+        draw_row(CARD_X, y, CARD_W, ROW_BOX, lit);
+        bool off = r == R_VOLUME && !g_config.sound_on;
+        label_draw(&s_title[r], CARD_X + 14, cy - s_title[r].h * 0.5f, off ? TH_INK_FAINT : TH_INK);
+        float right = CARD_X + CARD_W - 12;
+        const Label* v = &s_value[r];
         switch (d->kind) {
-            case K_SWITCH: draw_switch(right - SW_W, y + (ROW_H - SW_H) * 0.5f, s_knob[r].x); break;
+            case K_SWITCH: draw_toggle(right - TOGGLE_W, cy - TOGGLE_H * 0.5f, s_knob[r].x); break;
             case K_SLIDER:
                 draw_slider(y, s_vol.x);
-                label_draw_right(&s_value[r], right, y + (ROW_H - s_value[r].h) * 0.5f, TH_LABEL_SECONDARY);
+                label_draw_right(v, right, cy - v->h * 0.5f, TH_INK_VALUE);
                 break;
             case K_ACCENT:
                 for (int i = 0; i < ACCENT_COUNT; i++) {
-                    float cx = dot_x(i), cy = y + ROW_H * 0.5f;
-                    if (i == accent_index()) draw_rring(cx - DOT_R - 3, cy - DOT_R - 3, 2 * DOT_R + 6, 2 * DOT_R + 6, DOT_R + 3, 0xE6FFFFFFu, 0x99FFFFFFu);
+                    float cx = dot_x(i);
+                    if (i == accent_index()) {
+                        draw_circle(cx, cy, DOT_R + 3, TH_INK);
+                        draw_circle(cx, cy, DOT_R + 1.5f, 0xFFFFFFFFu);
+                    }
                     draw_circle(cx, cy, DOT_R, ACCENTS[i].fill);
                 }
                 break;
             case K_VALUE:
-                label_draw_right(&s_value[r], right - 16, y + (ROW_H - s_value[r].h) * 0.5f, TH_LABEL_SECONDARY);
+            case K_CHOICE:
+            case K_ACTION:
+                draw_icon(ui_ic_chevron_idx, right - 13, cy - 7, 14, TH_INK_SOFT);
+                if (!v->valid) break;
+                label_draw_right(v, right - 18, cy - v->h * 0.5f, r == R_SERVER && g_server.checked && !g_server.online ? TH_INK_BAD : TH_INK_VALUE);
                 if (r == R_ACCOUNT && s_avatar.state == THUMB_READY)
-                    draw_image_rounded(thumb_image(&s_avatar), right - 16 - s_value[r].w - 30, y + (ROW_H - 22) * 0.5f, 22,
-                                       22, 11, 1.0f);
-                draw_icon(ui_ic_chevron_idx, right - 12, y + (ROW_H - 14) * 0.5f, 14, TH_LABEL_TERTIARY);
-                break;
-            case K_CHOICE: {
-                // < value >, with the theme's own colours as a swatch.
-                float vx = right - 14 - s_value[r].w;
-                float cy = y + (ROW_H - s_value[r].h) * 0.5f;
-                draw_icon(ui_ic_chevron_idx, right - 12, y + (ROW_H - 14) * 0.5f, 14, TH_LABEL_TERTIARY);
-                label_draw(&s_value[r], vx, cy, TH_LABEL_SECONDARY);
+                    draw_image_rounded(thumb_image(&s_avatar), right - 18 - v->w - 30, cy - 12, 24, 24, 12, 1.0f);
                 if (r == R_THEME && theme_index() > 0) {
-                    const ThemeDef* t = &THEMES[theme_index()];
-                    draw_circle(vx - 12, y + ROW_H * 0.5f, 6, t->bg);
-                    draw_rring(vx - 18, y + ROW_H * 0.5f - 6, 12, 12, 6, 0x66FFFFFFu, 0x33FFFFFFu);
-                    draw_circle(vx - 12, y + ROW_H * 0.5f, 3, t->fill);
+                    draw_circle(right - 18 - v->w - 13, cy, 7, THEMES[theme_index()].bg);
+                    draw_circle(right - 18 - v->w - 13, cy, 3.5f, THEMES[theme_index()].fill);
                 }
                 break;
-            }
-            case K_ACTION:
-            case K_INFO:
-                label_draw_right(&s_value[r], right, y + (ROW_H - s_value[r].h) * 0.5f,
-                                 r == R_CHECKUPD && update_info()->state == UPD_READY ? TH_POSITIVE : TH_LABEL_SECONDARY);
-                break;
+            case K_INFO: label_draw_right(v, right, cy - v->h * 0.5f, TH_INK_VALUE); break;
         }
     }
-
     egg_draw_bottom(base);
+    draw_scrollbar(BOT_W - 8, HEADER_H + 4, BOT_H - HEADER_H - 12, s_content_h - HEADER_H, s_scroll.pos);
 
-    // Header with a scroll edge, like Home.
-    backdrop_part(false, 0, 0, BOT_W, HEADER_H - 8, 1, 1);
-    backdrop_part(false, 0, HEADER_H - 8, BOT_W, 14, 1, 0);
-    label_draw(&s_header, 14, 9, TH_LABEL);
-    float bw = s_back.w + 16;
-    draw_rrect(BOT_W - 14 - bw, 12, bw, 18, 9, TH_FILL_2);
-    label_draw(&s_back, BOT_W - 14 - bw + 8, 12 + (18 - s_back.h) * 0.5f, TH_LABEL_SECONDARY);
+    backdrop_part(false, 0, 0, BOT_W, HEADER_H - 4, 1, 1);
+    backdrop_part(false, 0, HEADER_H - 4, BOT_W, 8, 1, 0);
+    back_button(s_back_down);
+    header_title(&s_header, TH_LIGHT);
     picker_draw_bottom();
 }
 
@@ -1265,8 +1221,8 @@ static void draw_hints_bar(void) {
         case K_SWITCH: a = switch_value(s_focus) ? "Turn off" : "Turn on"; break;
         case K_CHOICE: a = "Choose"; break;
         case K_VALUE: a = s_focus == R_ACCOUNT ? "Open" : "Change"; break;
-        case K_ACTION: a = (s_focus == R_SERVER || s_focus == R_AWAY) ? "Check again" : "Run"; break;
-        case K_SLIDER: a = "Step"; break;
+        case K_ACTION: a = s_focus == R_SERVER || s_focus == R_AWAY ? "Look again" : s_focus == R_CHECKUPD ? "Check" : s_focus == R_PAIR ? "Pair" : "Clear"; break;
+        case K_SLIDER: a = "Louder"; break;
         case K_ACCENT: a = "Next colour"; break;
         default: break;
     }
@@ -1275,38 +1231,24 @@ static void draw_hints_bar(void) {
     if (a) h[n++] = (Hint){BTN_A, BTN_NONE, a};
     if (ROWS[s_focus].kind == K_SLIDER || ROWS[s_focus].kind == K_ACCENT || ROWS[s_focus].kind == K_CHOICE)
         h[n++] = (Hint){BTN_DPAD_LR, BTN_NONE, "Adjust"};
-    h[n++] = (Hint){BTN_DPAD_UD, BTN_NONE, "Move"};
+    h[n++] = (Hint){BTN_L, BTN_R, "Groups"};
     h[n++] = (Hint){BTN_B, BTN_NONE, "Back"};
     hints_draw(h, n, false);
 }
 
 static void draw_top(void) {
     backdrop_fill(true);
-    // A soft glow of the accent colour from the top-left corner.
-    draw_shadow(-60, -70, 260, 180, 2.5f, col_fade(acc_fill(), 0.35f));
-    // The settings bead.
-    float bx = 24, by = 22, r = 22;
-    draw_shadow(bx, by + 4, 2 * r, 2 * r, 0.5f, 0x80000000u);
-    draw_rrect_vgrad(bx, by, 2 * r, 2 * r, r, acc(), acc_fill());
-    draw_rring(bx, by, 2 * r, 2 * r, r, 0x80FFFFFFu, 0x14FFFFFFu);
-    draw_icon(ui_ic_settings_idx, bx + r - 10, by + r - 10, 20, TH_ON_ACCENT);
-    label_draw(&s_top_header, 80, 24, TH_LABEL);
-    label_draw(&s_top_section, 81, 48, TH_LABEL_TERTIARY);
-
-    // The highlighted setting, explained. Fades in when the focus moves.
-    float t = ease_bezier(TH_EASE_ENTER, s_focus_t);
-    float old = draw_alpha();
-    draw_set_alpha(old * t);
-    float dy = (1.0f - t) * 6.0f;
-    draw_glass(14, 84, TOP_W - 28, 126, TH_RADIUS_LG, GLASS_REGULAR);
-    label_draw(&s_top_title, 28, 94 + dy, TH_GLASS_LABEL);
-    draw_bullets(s_top_bullet, s_top_nbullets, 30, 122 + dy);
-    if (s_focus == R_ACCENT || s_focus == R_THEME) {  // live preview of the accent
-        draw_rrect(TOP_W - 110, 96 + dy, 40, 12, 6, acc_glass());
-        draw_rrect(TOP_W - 64, 99 + dy, 30, 6, 3, acc());
+    if (s_picker >= 0) {
+        draw_explained(&s_pick_title, NULL, s_pick_bullet, s_pick_nbullets);
+    } else {
+        draw_explained(&s_top_title, &s_top_section, s_top_bullet, s_top_nbullets);
+        if (player_mini_active()) {  // the small picture has the corner
+            draw_hints_bar();
+            return;
+        }
+        draw_rrect(26, 178, TOP_W - 52, 28, 8, 0xFFDCEEF6u);
+        label_draw_center(&s_top_foot, TOP_W * 0.5f, 178 + (28 - s_top_foot.h) * 0.5f, update_info()->state == UPD_READY ? TH_INK_GOOD : TH_INK_SOFT);
     }
-    draw_set_alpha(old);
-    picker_draw_top();
     draw_hints_bar();
 }
 

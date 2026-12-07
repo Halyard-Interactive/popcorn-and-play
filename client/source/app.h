@@ -43,6 +43,9 @@ extern float g_time;  // seconds since start
 extern ServerInfo g_server;
 
 void app_set_screen(const Screen* s);
+// The same behind a curtain, for going to and from the title screen: it closes, the screens change, it
+// opens. `then` (or NULL) runs once it's open. With Reduce motion: the plain change.
+void app_curtain(const Screen* s, void (*then)(void));
 const Screen* app_current_screen(void);
 // Short message on the bottom screen. icon: atlas index or -1.
 void app_toast(const char* msg, int icon, u32 tint);
