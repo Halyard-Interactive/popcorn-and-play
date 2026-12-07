@@ -1,4 +1,4 @@
-# 1.0.0
+# 1.0.1
 
 SoftTube is now Popcorn & Play, with a new title screen, menus and settings. Updates come from GitHub, on any Wi-Fi.
 
@@ -10,6 +10,10 @@ SoftTube is now Popcorn & Play, with a new title screen, menus and settings. Upd
 - The 3DS and the PC both update from the newest GitHub release. The 3DS no longer needs the PC for that.
 - The likely cause of the console freezing when you press HOME is fixed. If it still happens to you, please open an issue.
 
+## Fixed since 1.0.0
+
+- When the PC program restarts or updates, it holds on to its internet address, so a 3DS that's away from home stays connected.
+
 ## Coming from SoftTube
 
-It installs over SoftTube and keeps your pairing, settings and downloads. Run the new Windows app once: it takes over the old one's data.
+It installs over SoftTube and keeps your pairing, settings and downloads. On the PC, quit SoftTube from its icon by the clock, then run the new program once. It takes over the old one's data.

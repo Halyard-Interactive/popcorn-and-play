@@ -112,3 +112,19 @@ def test_new_server_keeps_the_tunnel_an_older_one_left(client, monkeypatch):
     r._start_quick()
     assert r.url == "https://kept.trycloudflare.com" and r._pid == 4321
     assert db.kv_get("remote_pid", "") == "4321"
+
+
+def test_a_lost_answer_does_not_cost_the_tunnel(client, monkeypatch):
+    from popcornplay import db, remote as remote_mod
+
+    db.kv_set("remote_url", "https://kept.trycloudflare.com")
+    db.kv_set("remote_pid", "77")
+    said = iter([False, False, True])
+    monkeypatch.setattr(remote_mod.time, "sleep", lambda s: None)
+    monkeypatch.setattr(remote_mod, "_cloudflared_alive", lambda pid: pid == 77)
+    monkeypatch.setattr(remote_mod, "_answers", lambda url: next(said))
+    r = remote_mod.Remote()
+    r._start_quick()
+    assert r.url == "https://kept.trycloudflare.com" and r._pid == 77
+    monkeypatch.setattr(remote_mod, "_answers", lambda url: False)
+    assert not remote_mod._still_answers("https://gone.trycloudflare.com")

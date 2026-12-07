@@ -1,6 +1,6 @@
 [project]
 name = "popcornplay"
-version = "1.0.0"
+version = "1.0.1"
 description = "The Windows server for Popcorn & Play, YouTube on the New Nintendo 3DS"
 requires-python = ">=3.11"
 dependencies = [

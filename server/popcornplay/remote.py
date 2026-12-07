@@ -102,6 +102,17 @@ def _answers(url: str) -> bool:
         return False
 
 
+def _still_answers(url: str, tries: int = 8, pause: float = 4) -> bool:
+    """The same, asked for half a minute before giving up. A new tunnel means a new address, and a 3DS that's
+    away from home only knows the old one: one slow or lost answer isn't a reason to make it look again."""
+    for i in range(tries):
+        if _answers(url):
+            return True
+        if i + 1 < tries:
+            time.sleep(pause)
+    return False
+
+
 def cloudflared_exe() -> str | None:
     return _find("cloudflared", [settings.data_dir / "tools" / "cloudflared.exe",
                                  Path(r"C:\Program Files (x86)\cloudflared\cloudflared.exe")])  # fmt: skip
@@ -255,13 +266,13 @@ class Remote:
         still reaches this server, else start one on its own (not a child that dies with the server)."""
         pid = int(db.kv_get("remote_pid", "0") or 0)
         url = db.kv_get("remote_url", "") or ""
-        if url.endswith(".trycloudflare.com") and _cloudflared_alive(pid) and _answers(url):
+        if url.endswith(".trycloudflare.com") and _cloudflared_alive(pid) and _still_answers(url):
             self.url, self._pid = url, pid
             print(f"[remote] the tunnel from before is still up ({url})", flush=True)
             return
         if url.endswith(".trycloudflare.com") and not _cloudflared_alive(pid):
             found = _quick_tunnel_pids(settings.port)
-            if len(found) == 1 and _answers(url):  # one left by an older server, still reaching us: keep it
+            if len(found) == 1 and _still_answers(url):  # one left by an older server, still reaching us: keep it
                 self.url, self._pid = url, found[0]
                 db.kv_set("remote_pid", str(found[0]))
                 print(f"[remote] took over the running tunnel ({url})", flush=True)

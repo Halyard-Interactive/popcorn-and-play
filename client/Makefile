@@ -13,7 +13,7 @@ endif
 TOPDIR ?= $(CURDIR)
 include $(DEVKITARM)/3ds_rules
 
-APP_VERSION		:=	1.0.0
+APP_VERSION		:=	1.0.1
 # Set by tools/build.ps1 (yyMMddHHmm); the self-updater compares it.
 APP_BUILD		?=	0
 APP_TITLE		:=	Popcorn & Play
