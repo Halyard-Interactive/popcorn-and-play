@@ -8,8 +8,8 @@ from pathlib import Path
 from .config import FROZEN
 
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
-NAME = "SoftTube Server"
-OLD_NAMES = ("CTRTube Server",)  # entries the app made under earlier names
+NAME = "Popcorn & Play Server"
+OLD_NAMES = ("SoftTube Server", "CTRTube Server")  # entries the app made under earlier names
 
 
 def command() -> str:
@@ -19,7 +19,7 @@ def command() -> str:
     exe = pythonw if pythonw.exists() else Path(sys.executable)
     server_dir = Path(__file__).resolve().parent.parent
     return f'"{exe}" -c "import os,sys; os.chdir(r\'{server_dir}\'); sys.path.insert(0, r\'{server_dir}\'); ' \
-           f'from ctrtube.__main__ import main; main([\'tray\'])"'
+           f'from popcornplay.__main__ import main; main([\'tray\'])"'
 
 
 def enabled() -> bool:

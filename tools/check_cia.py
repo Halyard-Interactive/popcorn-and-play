@@ -10,7 +10,7 @@ real console has. This checks what we have been bitten by, or could be:
     (tools/brand/make_logo.py) passed every structural check here and still
     crashed the HOME Menu on hardware (ARM11 prefetch abort in "menu").
 
-Run: python tools/check_cia.py client/ctrtube.cia   (exit code 1 on a problem)
+Run: python tools/check_cia.py client/popcornplay.cia   (exit code 1 on a problem)
 """
 
 from __future__ import annotations

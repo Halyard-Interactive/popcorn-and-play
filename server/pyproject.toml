@@ -1,7 +1,7 @@
 [project]
-name = "ctrtube"
-version = "0.1.0"
-description = "Home server for the CTRTube New 3DS YouTube client"
+name = "popcornplay"
+version = "1.0.0"
+description = "The Windows server for Popcorn & Play, YouTube on the New Nintendo 3DS"
 requires-python = ">=3.11"
 dependencies = [
     "fastapi>=0.115",

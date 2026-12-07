@@ -1,11 +1,11 @@
-"""SoftTube's identity kit: HOME Menu icon, banner and banner sound, and the PC-side icons.
+"""Popcorn & Play's identity kit: HOME Menu icon, banner and banner sound, and the PC-side icons.
 
   icon    48x48, full bleed: a soft little television with the play glyph on its screen, on teal.
           Like the other 3DS apps here: one rendered object on one strong colour.
   banner  256x128, full bleed: the same television on a sideboard in the evening, with popcorn and a
-          lamp, under the SoftTube lettering.
+          lamp, under the Popcorn & Play lettering.
   sound   the banner chime: two soft sine partials.
-  PC      icon.png and softtube.ico (a flat squircle with the play glyph, transparent corners) and
+  PC      icon.png and popcornplay.ico (a flat squircle with the play glyph, transparent corners) and
           logo.svg (the same mark as a vector) for the dashboard and the tray.
 
 The two pictures are 3D renders kept in tools/brand/art (tools/brand/tv_scene.py models them, Blender),
@@ -366,12 +366,12 @@ def main() -> None:
     banner(app).save(out / "banner.png")
     chime(app, out / "banner.wav")
     print(f"{app.name}: icon, banner and chime -> {out.relative_to(ROOT)}")
-    web = ROOT / "server" / "ctrtube" / "web"
+    web = ROOT / "server" / "popcornplay" / "web"
     if web.parent.exists():
         web.mkdir(exist_ok=True)
         big = mark(app, 256)
         big.resize((128, 128), Image.Resampling.LANCZOS).save(web / "icon.png")
-        big.save(web / "softtube.ico", sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)])
+        big.save(web / "popcornplay.ico", sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)])
         (web / "logo.svg").write_text(svg(app), encoding="utf-8")
         print(f"{app.name}: PC icons and logo.svg -> {web.relative_to(ROOT)}")
 

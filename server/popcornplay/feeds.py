@@ -110,7 +110,7 @@ class FeedCache:
         """Subscriptions changed. Per-channel entries stay valid; merging is cheap."""
 
     async def merged(self, channel_ids: list[str], hide_shorts: bool = True, force: bool = False) -> list[FeedItem]:
-        async with httpx.AsyncClient(headers={"User-Agent": "ctrtube-server"}) as client:
+        async with httpx.AsyncClient(headers={"User-Agent": "popcornplay-server"}) as client:
             per = await asyncio.gather(*(self.channel(client, c, force) for c in channel_ids))
         seen: set[str] = set()
         out: list[FeedItem] = []

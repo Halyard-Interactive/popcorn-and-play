@@ -4,23 +4,23 @@ import time
 
 import pytest
 
-from ctrtube import account as acct
-from ctrtube import devices, library, sponsor, transcode, ytinfo
+from popcornplay import account as acct
+from popcornplay import devices, library, sponsor, transcode, ytinfo
 
 VID = {"id": "abcdefghijk", "title": "A video", "channel": "Chan", "channel_id": "UC" + "x" * 22, "duration": 300,
        "views": 10, "published": 1700000000}  # fmt: skip
 
 
 def _admin(client):
-    from ctrtube.routes.admin import admin_key
+    from popcornplay.routes.admin import admin_key
 
     client.get("/admin", params={"key": admin_key()}, follow_redirects=False)
-    client.cookies.set("ctrtube_admin", admin_key())
-    return {"X-CTRTube": "1"}
+    client.cookies.set("popcorn_admin", admin_key())
+    return {"X-Popcorn": "1"}
 
 
 def test_admin_key_survives_a_restart(client):
-    from ctrtube.routes import admin
+    from popcornplay.routes import admin
 
     first = admin.admin_key()
     admin._key = (None, "")  # as if the server started again
@@ -183,7 +183,7 @@ def test_search_reply_parsing():
 
 
 def test_ultra_profile_sharpens_and_keeps_60fps(tmp_path):
-    from ctrtube.transcode import PROFILES, ffmpeg_args, out_fps
+    from popcornplay.transcode import PROFILES, ffmpeg_args, out_fps
 
     p = PROFILES["ultra"]
     args = ffmpeg_args("v", "a", 0, tmp_path, 1, p, (400, 224), out_fps(59.94, p.fps_cap))
@@ -238,7 +238,7 @@ def test_choose_uses_a_combined_file_when_that_is_all_there_is():
 def test_signed_in_playback_can_be_switched_off(client, monkeypatch):
     import asyncio
 
-    from ctrtube import db
+    from popcornplay import db
 
     db.kv_set("signed_in_playback", "0")
     monkeypatch.setattr(ytinfo, "_bot_hold_until", time.time() + 120)

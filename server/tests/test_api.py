@@ -1,11 +1,11 @@
-from ctrtube import pairing
+from popcornplay import pairing
 
 
 def test_health_is_open_and_reports_versions(client):
     r = client.get("/health")
     assert r.status_code == 200
     body = r.json()
-    assert body["name"] == "ctrtube"
+    assert body["app"] == "popcornplay" and body["name"] == "ctrtube"  # older 3DS apps look for the second
     assert body["api"] == 1
     assert body["paired"] is False
     assert "ytdlp" in body and "ffmpeg" in body and "deno" in body
@@ -55,7 +55,7 @@ def test_debug_tail_needs_token(client):
 
 
 def test_thumb_test_pattern(paired):
-    from ctrtube import thumbs
+    from popcornplay import thumbs
 
     r = paired.get("/thumb/test", params={"w": 96, "h": 54})
     assert r.status_code == 200
@@ -73,9 +73,9 @@ def test_thumb_rejects_bad_id(paired):
 
 
 def test_dl_serves_only_known_files(client):
-    assert client.get("/dl/ctrtube.db").status_code == 404
-    assert client.get("/dl/..%2Fserver%2Fdata%2Fctrtube.db").status_code == 404
-    r = client.get("/dl/ctrtube.3dsx")
+    assert client.get("/dl/popcornplay.db").status_code == 404
+    assert client.get("/dl/..%2Fserver%2Fdata%2Fpopcornplay.db").status_code == 404
+    r = client.get("/dl/popcornplay.3dsx")
     assert r.status_code in (200, 404)  # 404 until the client is built
 
 
@@ -126,7 +126,7 @@ def test_update_needs_token(client):
 
 def test_video_extras_arrive_after_play(paired, monkeypatch):
     """Play no longer waits long for the account's view and SponsorBlock; the 3DS asks for them after."""
-    from ctrtube.routes import play as play_routes
+    from popcornplay.routes import play as play_routes
 
     async def fake_extras(video_id, skips):
         return None, [[20.0, 32.0, "sponsor"]] if skips else []
@@ -145,8 +145,8 @@ def test_prepare_counts_nothing_until_start(paired, monkeypatch):
     """Playback+ gets a video ready before Play: no history entry until /play/{sid}/start."""
     from types import SimpleNamespace
 
-    from ctrtube import library, transcode, ytinfo
-    from ctrtube.routes import play as play_routes
+    from popcornplay import library, transcode, ytinfo
+    from popcornplay.routes import play as play_routes
 
     info = {"id": "abcdefghijk", "title": "Ready", "duration": 60, "channel": "C", "channel_id": "UC1"}
 

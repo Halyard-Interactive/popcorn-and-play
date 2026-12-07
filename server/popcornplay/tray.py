@@ -34,12 +34,12 @@ def _message(text: str) -> None:
     if sys.platform == "win32":
         import ctypes
 
-        ctypes.windll.user32.MessageBoxW(None, text, "SoftTube Server", 0x40)
+        ctypes.windll.user32.MessageBoxW(None, text, "Popcorn & Play Server", 0x40)
 
 
 def _already_running(port: int) -> bool:
     try:
-        return httpx.get(f"http://127.0.0.1:{port}/health", timeout=1.5).json().get("name") == "ctrtube"
+        return httpx.get(f"http://127.0.0.1:{port}/health", timeout=1.5).json().get("name") == "ctrtube"  # (any version)
     except Exception:  # noqa: BLE001
         return False
 
@@ -60,7 +60,7 @@ def run(port: int | None = None) -> int:
         autostart.migrate()
         shortcut.ensure()
     if _already_running(settings.port):
-        _message("SoftTube Server is already running. Look for its icon in the taskbar tray (by the clock).")
+        _message("Popcorn & Play Server is already running. Look for its icon in the taskbar tray (by the clock).")
         return 0
 
     import pystray
@@ -132,7 +132,7 @@ def run(port: int | None = None) -> int:
         pystray.MenuItem("Start with Windows", toggle_autostart, checked=lambda item: autostart.enabled()),
         pystray.MenuItem("Quit", quit_app),
     )
-    icon = pystray.Icon("softtube", Image.open(WEB / "icon.png"), "SoftTube Server", menu)
+    icon = pystray.Icon("popcornplay", Image.open(WEB / "icon.png"), "Popcorn & Play Server", menu)
 
     def after_start(icon) -> None:
         icon.visible = True
@@ -141,15 +141,15 @@ def run(port: int | None = None) -> int:
                 break
             time.sleep(0.1)
         if not server.started:
-            _message(f"SoftTube Server couldn't start. Is another program using port {settings.port}?")
+            _message(f"Popcorn & Play Server couldn't start. Is another program using port {settings.port}?")
             icon.stop()
             return
         print(f"dashboard: {admin_url()}", flush=True)
         # First run: nothing paired yet, so show the setup page.
-        if pairing.device_count() == 0 and not os.environ.get("CTRTUBE_NO_BROWSER"):
+        if pairing.device_count() == 0 and not os.environ.get("POPCORN_NO_BROWSER"):
             open_dashboard()
         else:
-            icon.notify("Running in the background. Double-click the icon for the dashboard.", "SoftTube Server")
+            icon.notify("Running in the background. Double-click the icon for the dashboard.", "Popcorn & Play Server")
         if FROZEN:
             msg = installer.update_ytdlp()
             print(f"[yt-dlp] {msg}", flush=True)

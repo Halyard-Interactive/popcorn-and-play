@@ -1,4 +1,4 @@
-"""Command line: python -m ctrtube <command>
+"""Command line: python -m popcornplay <command>
 
   tray         the Windows app: runs in the background with a taskbar icon (default)
   serve        run the server in this window (updates yt-dlp first unless --no-update)
@@ -49,10 +49,10 @@ def cmd_serve(args: argparse.Namespace) -> int:
     from .routes.admin import admin_url
 
     primary, others = lan_ips()
-    print(f"SoftTube Server {__version__} on port {port}", flush=True)
+    print(f"Popcorn & Play Server {__version__} on port {port}", flush=True)
     if primary:
         print(f"  Enter this on the 3DS:  {primary}:{port}", flush=True)
-        print(f"  Install with FBI (Remote Install > Enter URL):  http://{primary}:{port}/dl/ctrtube.cia", flush=True)
+        print(f"  Install with FBI (Remote Install > Enter URL):  http://{primary}:{port}/dl/popcornplay.cia", flush=True)
     if others:
         print(f"  (other adapters, usually not the Wi-Fi: {', '.join(others)})", flush=True)
     print(f"  Dashboard (this PC only):  {admin_url()}", flush=True)
@@ -76,7 +76,7 @@ def cmd_pair(args: argparse.Namespace) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="python -m ctrtube")
+    parser = argparse.ArgumentParser(prog="python -m popcornplay")
     sub = parser.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("serve", help="run the server")
     s.add_argument("--host", default=None)

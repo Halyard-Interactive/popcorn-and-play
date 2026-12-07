@@ -1,7 +1,7 @@
 import numpy as np
 from PIL import Image
 
-from ctrtube import thumbs
+from popcornplay import thumbs
 
 
 def tex3ds_swizzle_tile(tile64: list) -> list:

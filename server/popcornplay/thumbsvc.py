@@ -50,7 +50,7 @@ def _http() -> httpx.AsyncClient:
     _bind_loop()
     if _client is None or _client.is_closed:
         _client = httpx.AsyncClient(
-            headers={"User-Agent": "ctrtube-server"},
+            headers={"User-Agent": "popcornplay-server"},
             timeout=10,
             limits=httpx.Limits(max_connections=12, max_keepalive_connections=12),
         )

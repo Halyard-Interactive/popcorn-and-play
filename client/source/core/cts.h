@@ -1,4 +1,4 @@
-// Segments from the server ("CTS1", see server/ctrtube/repack.py): video
+// Segments from the server ("CTS1", see server/popcornplay/repack.py): video
 // frames as NAL units ready for the hardware decoder, MP3 frames, each with a
 // media timestamp in ms. Read in place, no copies. Pure C, unit-tested on the laptop.
 #pragma once

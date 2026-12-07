@@ -1,5 +1,6 @@
 #include "config.h"
 
+#include <3ds.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -43,6 +44,31 @@ int sb_category(const char* name) {
 char g_console_lang[8] = "en";
 unsigned g_config_rev;
 
+// The folder the app had on the card as SoftTube: pairing, settings, downloads. A rename, so it
+// takes no time however many downloads are in it.
+#define OLD_DIR_RAW "/3ds/ctrtube"
+#define DIR_RAW "/3ds/popcornplay"
+
+void config_folder_init(void) {
+    mkdir("sdmc:/3ds", 0777);
+    FS_Archive sd;
+    if (R_SUCCEEDED(FSUSER_OpenArchive(&sd, ARCHIVE_SDMC, fsMakePath(PATH_EMPTY, "")))) {
+        Handle d;
+        bool have = R_SUCCEEDED(FSUSER_OpenDirectory(&d, sd, fsMakePath(PATH_ASCII, DIR_RAW)));
+        if (have) FSDIR_Close(d);
+        bool old = !have && R_SUCCEEDED(FSUSER_OpenDirectory(&d, sd, fsMakePath(PATH_ASCII, OLD_DIR_RAW)));
+        if (old) {
+            FSDIR_Close(d);
+            Result rc = FSUSER_RenameDirectory(sd, fsMakePath(PATH_ASCII, OLD_DIR_RAW), sd, fsMakePath(PATH_ASCII, DIR_RAW));
+            log_printf("settings and downloads from SoftTube: %s (0x%08lX)", R_SUCCEEDED(rc) ? "carried over" : "couldn't move them",
+                       (unsigned long)rc);
+        }
+        FSUSER_CloseArchive(sd);
+    }
+    mkdir(APP_DIR, 0777);
+    mkdir(CACHE_DIR, 0777);
+}
+
 static int clamp_choice(int v, const int* allowed, int n, int fallback) {
     for (int i = 0; i < n; i++)
         if (allowed[i] == v) return v;
@@ -60,9 +86,6 @@ static void copy_json_str(char* dst, size_t cap, const cJSON* root, const char* 
 }
 
 void config_load(void) {
-    mkdir("sdmc:/3ds", 0777);
-    mkdir(APP_DIR, 0777);
-    mkdir(CACHE_DIR, 0777);
     FILE* f = fopen(CONFIG_PATH, "rb");
     if (!f) return;
     char buf[4096];

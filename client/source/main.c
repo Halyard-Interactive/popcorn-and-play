@@ -1,4 +1,4 @@
-// SoftTube: YouTube on the New 3DS, with the heavy lifting done by a home server.
+// Popcorn & Play: YouTube on the New 3DS, with the heavy lifting done by a home server.
 #include <3ds.h>
 #include <citro2d.h>
 #include <citro3d.h>
@@ -238,13 +238,14 @@ int main(int argc, char** argv) {
 
     bool net_ok = net_global_init();
     if (net_ok && __3dslink_host.s_addr != 0) s_link_sock = link3dsStdio();
-    log_printf("SoftTube %s starting (new3ds=%d, speedup x%.2f, linear %u KB free)", APP_VERSION, report.new3ds,
+    log_printf("Popcorn & Play %s starting (new3ds=%d, speedup x%.2f, linear %u KB free)", APP_VERSION, report.new3ds,
                report.bench_fast_ms > 0 ? report.bench_slow_ms / report.bench_fast_ms : 0.0f, report.linear_free_kb);
     void* probe = linearAlloc(64);  // where the linear heap sits: 0x14... (old) or 0x30... (what mvd reads)
     log_printf("linear heap at %p", probe);
     crumb("linear heap at %p", probe);
     linearFree(probe);
 
+    config_folder_init();
     draw_init();
     if (!backdrop_init()) log_printf("backdrop: no texture for theme backgrounds");
     if (!ambient_init()) log_printf("ambient: no texture for Ambient mode");

@@ -747,11 +747,11 @@ static void build_static_labels(void) {
     label_make(&s_guide_step[1], s_static_buf, F_META, "You get a code to enter at google.com/device.", 280, 1);
     label_make(&s_guide_step[2], s_static_buf, F_META, "Or subscribe to channels from the player.", 280, 1);
     label_make(&s_pair_title, s_static_buf, F_HEAD, "Pair this 3DS with your server", 290, 1);
-    label_make(&s_pair_step[0], s_static_buf, F_META, "1  On your PC, open SoftTube Server (icon by the clock)", 290, 1);
+    label_make(&s_pair_step[0], s_static_buf, F_META, "1  On your PC, open Popcorn & Play Server (icon by the clock)", 290, 1);
     label_make(&s_pair_step[1], s_static_buf, F_META, "2  Click Get a pairing code", 290, 1);
     label_make(&s_pair_step[2], s_static_buf, F_META, "A  Enter the code on this 3DS", 290, 1);
-    label_make(&s_off_title, s_static_buf, F_HEAD, "Can't reach your SoftTube server", 290, 1);
-    label_make(&s_off_step[0], s_static_buf, F_META, "1  Is the PC on, with SoftTube Server running?", 290, 1);
+    label_make(&s_off_title, s_static_buf, F_HEAD, "Can't reach your Popcorn & Play server", 290, 1);
+    label_make(&s_off_step[0], s_static_buf, F_META, "1  Is the PC on, with Popcorn & Play Server running?", 290, 1);
     label_make(&s_off_step[1], s_static_buf, F_META, "2  Is this 3DS on the same Wi-Fi as the PC?", 290, 1);
     label_make(&s_off_step[2], s_static_buf, F_META, "A  Check again     SELECT  Settings", 290, 1);
     label_make(&s_err_title, s_static_buf, F_HEAD, "Can't load this list", 280, 1);

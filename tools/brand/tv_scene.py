@@ -1,4 +1,4 @@
-"""SoftTube's HOME Menu art as a 3D scene: a soft, round little television on a sideboard in the
+"""Popcorn & Play's HOME Menu art as a 3D scene: a soft, round little television on a sideboard in the
 evening, with popcorn and a lamp, the room's lights out of focus behind it.
 
     blender -b --factory-startup --python tools/brand/tv_scene.py -- <screen.png> <out folder> [jobs] [--samples N] [--scale F]

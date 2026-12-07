@@ -1,4 +1,4 @@
-# SoftTube .cia settings for makerom. Least privilege: only the services and
+# Popcorn & Play .cia settings for makerom. Least privilege: only the services and
 # file-system access the app uses. New 3DS mode: 124 MB, 804 MHz, L2 cache,
 # and the extra cores (MVD video decoding runs alongside the UI).
 

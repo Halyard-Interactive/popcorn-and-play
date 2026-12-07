@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>SoftTube Server</title>
+<title>Popcorn &amp; Play Server</title>
 <link rel="icon" href="/admin/static/logo.svg?v=gray" type="image/svg+xml">
 <style>
 @font-face { font-family: "Host Grotesk"; src: url("/admin/static/HostGrotesk.woff2") format("woff2"); font-weight: 300 800; }
@@ -266,7 +266,7 @@ button.link:hover { filter: none; text-decoration: underline; }
     </section>
     <section class="card">
       <div class="head"><h2>Helpers</h2></div>
-      <p class="sub">The programs SoftTube uses to get and convert videos.</p>
+      <p class="sub">The programs Popcorn &amp; Play uses to get and convert videos.</p>
       <div id="helpers" style="margin-top:6px"></div>
       <div class="row"><span>Update yt-dlp<div class="muted">YouTube changes often; this keeps playback working.</div></span>
         <button class="quiet" id="ytdlp">Check now</button></div>
@@ -278,9 +278,9 @@ button.link:hover { filter: none; text-decoration: underline; }
   <div class="steps">
     <div class="qr" data-qr></div>
     <ol>
-      <li><b>Install SoftTube.</b> On the 3DS open FBI, choose <i>Remote Install</i> then <i>Scan QR Code</i>, and point
+      <li><b>Install Popcorn &amp; Play.</b> On the 3DS open FBI, choose <i>Remote Install</i> then <i>Scan QR Code</i>, and point
         the camera at this code. Or type <span class="mono" data-fbi></span></li>
-      <li><b>Open SoftTube</b> and enter this PC's address: <span class="mono" data-addr></span></li>
+      <li><b>Open Popcorn &amp; Play</b> and enter this PC's address: <span class="mono" data-addr></span></li>
       <li><b>Pair.</b> Get a code and type it on the 3DS.
         <div style="margin-top:10px"><button data-pair>Get a pairing code</button></div>
         <div data-pairbox hidden><div class="code" data-code></div><div class="muted" data-ttl></div></div></li>
@@ -298,7 +298,7 @@ const $ = (id) => document.getElementById(id);
 let S = null, pairUntil = 0, acctUntil = 0, remotePick = null, openDev = null, D = null;
 
 async function api(path, body, raw) {
-  const opt = body === undefined ? {} : { method: "POST", headers: { "X-CTRTube": "1", ...(raw ? {} : { "Content-Type": "application/json" }) },
+  const opt = body === undefined ? {} : { method: "POST", headers: { "X-Popcorn": "1", ...(raw ? {} : { "Content-Type": "application/json" }) },
     body: raw ? body : JSON.stringify(body) };
   const r = await fetch("/admin/api/" + path, opt);
   const j = await r.json().catch(() => ({}));
@@ -381,7 +381,7 @@ function renderDevices() {
   if (!has) renderSetup($("setupSlot"));
   if ($("addDlg").open) renderSetup($("addSlot"));
   setHTML($("devices"), S.devices.map((d) => `<button class="dev" data-open="${d.id}">${consoleIcon(d.model)}
-    <span><b>${esc(d.name)}</b> <span class="muted">${esc(d.model || "3DS")} · SoftTube ${esc(d.app || "?")} · seen ${ago(d.seen)}</span>
+    <span><b>${esc(d.name)}</b> <span class="muted">${esc(d.model || "3DS")} · Popcorn &amp; Play ${esc(d.app || "?")} · seen ${ago(d.seen)}</span>
     <span class="muted">${d.plays} video${d.plays === 1 ? "" : "s"} · ${dur(d.watched_s)} watched</span></span><span class="chev">&rsaquo;</span></button>`).join(""));
 }
 
@@ -496,7 +496,7 @@ function renderDownloads() {
     if (it.remove) state = "Removing from the 3DS the next time it's on";
     else if (it.state === "queued") state = "Waiting its turn on this PC";
     else if (it.state === "converting") { state = `Getting it ready: ${pct}%`; bar = `<progress value="${pct}" max="100"></progress>`; }
-    else if (it.state === "ready") state = "Ready. The 3DS copies it the next time SoftTube is open";
+    else if (it.state === "ready") state = "Ready. The 3DS copies it the next time Popcorn &amp; Play is open";
     else if (it.state === "saved") state = on ? `On ${on}` : "Saved";
     else if (it.state === "failed") state = esc(it.error || "Couldn't convert this video");
     const size = it.size ? mb(it.size) : it.estimate ? "about " + mb(it.estimate) : "";
@@ -532,7 +532,7 @@ const SWITCHES = [["autoplay", "Autoplay", "Plays the next suggested video when 
   ["ambient", "Ambient mode", "A soft, blurred copy of the video glows around it and onto the bottom screen"],
   ["hide_shorts", "Hide Shorts", "Keeps Shorts out of the feed and search"], ["battery_saver", "Battery saver", "Bottom screen turns off instead of dimming, at the Dim time"],
   ["sound_on", "Sound effects", ""], ["reduce_motion", "Reduce motion", "Calmer animations"],
-  ["auto_update", "Automatic updates", "Downloads new versions of SoftTube"], ["show_stats", "Debug mode", "Frame-rate meter, more detail in logs"]];
+  ["auto_update", "Automatic updates", "Downloads new versions of Popcorn &amp; Play"], ["show_stats", "Debug mode", "Frame-rate meter, more detail in logs"]];
 
 async function loadDevice(id, quiet) {
   try { D = await api(`devices/${id}`); } catch (e) { if (!quiet) toast(e.message); closeDialog($("devDlg")); return; }
@@ -552,7 +552,7 @@ function closeDialog(dlg) {
 
 function renderDeviceHead() {
   setHTML($("devHead"), `${consoleIcon(D.model)}<div><h2 id="devName" title="Click to rename" style="cursor:text">${esc(D.name)}</h2>
-    <div class="muted">${esc(D.model || "3DS")} · SoftTube ${esc(D.app || "?")} · seen ${ago(D.seen)} · paired ${ago(D.created)}</div></div>
+    <div class="muted">${esc(D.model || "3DS")} · Popcorn &amp; Play ${esc(D.app || "?")} · seen ${ago(D.seen)} · paired ${ago(D.created)}</div></div>
     <button class="quiet close" data-close>Done</button>`);
 }
 
@@ -566,7 +566,7 @@ function renderDeviceBody() {
   const top = st.top_channels.length ? `<p class="muted">Most watched: ${st.top_channels.map((c) => `${esc(c.channel)} (${dur(c.watched_s)})`).join(", ")}</p>` : "";
   const pending = set.pending.length ? `<div class="note">Waiting for the 3DS to pick up: ${set.pending.map(esc).join(", ")}. It checks when it starts and every
     couple of minutes on its Home screen.</div>` : "";
-  const unreported = !set.reported ? `<div class="note">This 3DS hasn't reported its settings yet (it does once it runs SoftTube 0.5 or newer).
+  const unreported = !set.reported ? `<div class="note">This 3DS hasn't reported its settings yet (it does once it runs Popcorn &amp; Play 0.5 or newer).
     Changes made here still reach it.</div>` : "";
   const row = (name, note, control) => `<div class="row"><span>${name}${note ? `<div class="muted">${note}</div>` : ""}</span>${control}</div>`;
   const shelf = $("shelf"), keep = shelf ? shelf.scrollLeft : 0;
@@ -731,7 +731,7 @@ document.addEventListener("click", async (e) => {
       const link = $("dlLink").value.trim();
       if (!link) { toast("Paste a YouTube link first"); return; }
       b.disabled = true; await api("offline", { video: link, quality: dlQuality }); b.disabled = false;
-      $("dlLink").value = ""; toast(`Downloading in ${DL_NAME[dlQuality]}. The 3DS copies it the next time SoftTube is open`); await refresh();
+      $("dlLink").value = ""; toast(`Downloading in ${DL_NAME[dlQuality]}. The 3DS copies it the next time Popcorn &amp; Play is open`); await refresh();
     }
     else if (b.dataset.dlremove) {
       if (!confirm("Remove this download? Any 3DS that has it deletes it the next time it's on.")) return;

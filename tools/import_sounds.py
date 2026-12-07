@@ -1,4 +1,4 @@
-"""SoftTube's menu sounds: real recordings from Kenney's public-domain packs (CC0, kenney.nl),
+"""Popcorn & Play's menu sounds: real recordings from Kenney's public-domain packs (CC0, kenney.nl),
 "Interface Sounds" and "UI Audio". The files used live in tools/sfx/kenney/ with Kenney's licenses.
 
 This turns them into what the 3DS plays: client/romfs/sfx/<name>.pcm, signed 16-bit little-endian

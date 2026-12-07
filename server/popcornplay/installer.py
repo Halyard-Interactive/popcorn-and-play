@@ -42,7 +42,7 @@ def _download(name: str, url: str) -> bytes:
     p = progress[name]
     buf = io.BytesIO()
     with httpx.stream("GET", url, follow_redirects=True, timeout=httpx.Timeout(30, read=60),
-                      headers={"User-Agent": "ctrtube-server"}) as r:  # fmt: skip
+                      headers={"User-Agent": "popcornplay-server"}) as r:  # fmt: skip
         r.raise_for_status()
         p["total"] = int(r.headers.get("content-length", 0))
         for chunk in r.iter_bytes(1 << 20):
@@ -114,7 +114,7 @@ def update_pylib(timeout: float = 20) -> str:
     d = pylib_dir()
     d.mkdir(parents=True, exist_ok=True)
     changed = []
-    with httpx.Client(timeout=timeout, follow_redirects=True, headers={"User-Agent": "ctrtube-server"}) as c:
+    with httpx.Client(timeout=timeout, follow_redirects=True, headers={"User-Agent": "popcornplay-server"}) as c:
         for pkg in PYLIB_PACKAGES:
             meta = c.get(f"https://pypi.org/pypi/{pkg}/json").json()
             version = meta["info"]["version"]

@@ -1,6 +1,6 @@
 """Pairing: the server shows a 6-digit code, the 3DS trades it for a token.
 
-The code lives in the database so `python -m ctrtube pair`, run in another
+The code lives in the database so `python -m popcornplay pair`, run in another
 terminal, can mint a code that the running server accepts. A code dies after
 PAIR_TTL seconds or MAX_ATTEMPTS wrong guesses, which keeps a LAN brute force
 (1 in a million per try) out of reach.

@@ -96,7 +96,7 @@ static const RowDef ROWS[R_COUNT] = {
     [R_SERVER] = {K_ACTION, "Server", "Status", {NULL}},
     [R_AWAY] = {K_ACTION, "Server", "Away from home", {NULL}},
     [R_ADDRESS] = {K_VALUE, "Server", "Address",
-                   {"The PC running SoftTube Server", "Change it if the PC's address changes"}},
+                   {"The PC running Popcorn & Play Server", "Change it if the PC's address changes"}},
     [R_PAIR] = {K_ACTION, "Server", "Pair again", {"Connect with a new 6-digit code from the server's dashboard"}},
     [R_AUTOUPD] = {K_SWITCH, "Updates", "Automatic updates",
                    {"Downloads new versions in the background", "You choose when to restart"}},
@@ -106,7 +106,7 @@ static const RowDef ROWS[R_COUNT] = {
     [R_METER] = {K_SWITCH, "Debug", "Debug mode",
                  {"Frame-rate meter in the corner", "Sends more detail to the server's logs",
                   "Playback numbers: the Debug button in the player"}},
-    [R_ABOUT] = {K_INFO, "About", "SoftTube", {NULL}},
+    [R_ABOUT] = {K_INFO, "About", "Popcorn & Play", {NULL}},
 };
 
 // Soundtrack languages offered (codes as YouTube uses them).
@@ -461,9 +461,9 @@ static void build_top(void) {
             B("In use now: you're away from home, connected through %s", how);
             B("Everything works as it does at home (it may load a little slower)");
         } else if (g_config.remote[0]) {
-            B("Ready: SoftTube keeps working when you leave home, through %s", how);
+            B("Ready: Popcorn & Play keeps working when you leave home, through %s", how);
             B("When the home address doesn't answer, it switches by itself");
-            B("It needs the PC on, with SoftTube Server running");
+            B("It needs the PC on, with Popcorn & Play Server running");
             if (g_server.online && strcmp(g_server.remote_state, "error") == 0)
                 B("The PC says: %s", g_server.remote_error[0] ? g_server.remote_error : "the tunnel isn't working");
         } else if (g_server.online && strcmp(g_server.remote_state, "starting") == 0) {
@@ -472,13 +472,13 @@ static void build_top(void) {
             B("Set up on the PC (%s), but not working right now", how);
             if (g_server.remote_error[0]) B("The PC says: %s", g_server.remote_error);
         } else {
-            B("Not set up: SoftTube only works on your home Wi-Fi");
-            B("To use it anywhere, open SoftTube Server's dashboard on the PC");
+            B("Not set up: Popcorn & Play only works on your home Wi-Fi");
+            B("To use it anywhere, open Popcorn & Play Server's dashboard on the PC");
             B("and turn on Remote access (Tailscale or a Cloudflare tunnel)");
         }
     } else if (s_focus == R_SERVER) {
         if (g_server.online) {
-            B("Online: SoftTube Server %s", g_server.version);
+            B("Online: Popcorn & Play Server %s", g_server.version);
             B("At %s%s", net_using_remote() ? "its internet address" : g_config.host,
               net_using_remote() ? " (away from home)" : "");
             B("yt-dlp %s, ffmpeg %s", g_server.ytdlp, g_server.ffmpeg);
@@ -486,7 +486,7 @@ static void build_top(void) {
             else if (update_info()->state == UPD_CURRENT) B("This app is up to date");
         } else {
             B("Can't reach the server: %s", g_server.error[0] ? g_server.error : "no answer");
-            B("Is the PC on, with SoftTube Server running (icon by the clock)?");
+            B("Is the PC on, with Popcorn & Play Server running (icon by the clock)?");
             B("Is this 3DS on the same Wi-Fi as the PC?");
         }
     } else if (d->kind == K_CHOICE) {

@@ -12,7 +12,7 @@ VID = "abcdefghijk"
 @pytest.fixture()
 def quiet_worker(monkeypatch):
     """No converting in the background during these tests (it would look the video up on YouTube)."""
-    from ctrtube import offline
+    from popcornplay import offline
 
     async def idle():
         await asyncio.sleep(3600)
@@ -21,14 +21,14 @@ def quiet_worker(monkeypatch):
 
 
 def _admin(client):
-    from ctrtube.routes.admin import admin_key
+    from popcornplay.routes.admin import admin_key
 
-    client.cookies.set("ctrtube_admin", admin_key())
-    return {"x-ctrtube": "1"}
+    client.cookies.set("popcorn_admin", admin_key())
+    return {"x-popcorn": "1"}
 
 
 def test_request_copy_save_and_remove(quiet_worker, paired):
-    from ctrtube import offline
+    from popcornplay import offline
 
     r = paired.post(f"/offline/{VID}", params={"quality": "ultra", "title": "Trip", "channel": "Me", "duration": 60})
     assert r.status_code == 200 and r.json()["state"] == "queued"
@@ -79,7 +79,7 @@ def test_dashboard_adds_from_a_link(quiet_worker, paired):
 def test_convert_writes_a_pack(quiet_worker, client, monkeypatch):
     from types import SimpleNamespace
 
-    from ctrtube import offline, sponsor, thumbsvc, transcode
+    from popcornplay import offline, sponsor, thumbsvc, transcode
 
     segs = [b"CTS1" + bytes([n]) * 20 for n in range(3)]
 
@@ -126,7 +126,7 @@ def test_convert_writes_a_pack(quiet_worker, client, monkeypatch):
 
 
 def test_download_profiles_cap_at_ultra():
-    from ctrtube import offline, transcode
+    from popcornplay import offline, transcode
 
     assert set(offline.QUALITIES) == {"audio", "low", "std", "high", "ultra"}
     assert transcode.PROFILES["dl-ultra"].src_h == 1080  # from the 1080p version

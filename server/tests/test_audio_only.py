@@ -4,7 +4,7 @@ import subprocess
 
 import pytest
 
-from ctrtube import repack, tools, transcode
+from popcornplay import repack, tools, transcode
 
 FFMPEG = tools.find("ffmpeg")
 pytestmark = pytest.mark.skipif(not FFMPEG, reason="ffmpeg not installed")

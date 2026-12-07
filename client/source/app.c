@@ -195,7 +195,7 @@ static void health_run(void* arg, NetCtx* net) {
             if (cJSON_IsString(k) && k->valuestring) snprintf(j->info.remote_error, sizeof j->info.remote_error, "%s", k->valuestring);
         } else {
             j->ok = false;
-            snprintf(j->info.error, sizeof j->info.error, "That address isn't a SoftTube server");
+            snprintf(j->info.error, sizeof j->info.error, "That address isn't a Popcorn & Play server");
         }
         cJSON_Delete(root);
     } else {
@@ -282,7 +282,7 @@ static void health_done(void* arg) {
             net_set_remote(g_config.remote);
             config_save_async();
             if (!was_ready && g_config.remote[0])
-                app_toast("Away from home is ready: SoftTube works outside your Wi-Fi", ui_ic_server_idx, TH_POSITIVE);
+                app_toast("Away from home is ready: Popcorn & Play works outside your Wi-Fi", ui_ic_server_idx, TH_POSITIVE);
         }
         g_server = j->info;
         g_server.online = true;

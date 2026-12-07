@@ -72,11 +72,24 @@ _lock = threading.Lock()
 _db_path: Path | None = None
 
 
+def _take_over_old(path: Path) -> None:
+    """The database from before the app was renamed holds the pairing, sign-in and history. Its
+    write-ahead files move first, so the main file never appears under the new name without them."""
+    old = path.with_name("ctrtube.db")
+    if path.exists() or not old.exists():
+        return
+    for tail in ("-wal", "-shm", ""):
+        part = old.with_name(old.name + tail)
+        if part.exists():
+            part.replace(path.with_name(path.name + tail))
+
+
 def init(path: Path) -> None:
     """Open (or create) the database and apply pending migrations."""
     global _db_path
-    _db_path = path
     path.parent.mkdir(parents=True, exist_ok=True)
+    _take_over_old(path)
+    _db_path = path
     with _lock, connect() as con:
         con.execute("PRAGMA journal_mode=WAL")
         version = con.execute("PRAGMA user_version").fetchone()[0]

@@ -23,8 +23,12 @@ def _frozen_data() -> Path:
     if beside.is_dir():
         return beside
     base = Path(os.environ.get("LOCALAPPDATA", Path.home()))
-    old = base / "CTRTube Server" / "data"  # the app's name before SoftTube
-    return old if old.is_dir() and not (base / "SoftTube Server").exists() else base / "SoftTube Server" / "data"
+    here = base / "Popcorn and Play"
+    if not here.exists():
+        for old in ("SoftTube Server", "CTRTube Server"):  # the app's earlier names: carry on with their data
+            if (base / old / "data").is_dir():
+                return base / old / "data"
+    return here / "data"
 
 
 _DEFAULT_DATA = _frozen_data() if FROZEN else SERVER_DIR / "data"
@@ -45,17 +49,17 @@ UVICORN_LOOP = "asyncio:SelectorEventLoop" if sys.platform == "win32" else "auto
 
 @dataclass
 class Settings:
-    host: str = os.environ.get("CTRTUBE_HOST", "0.0.0.0")
-    port: int = int(os.environ.get("CTRTUBE_PORT", "8787"))
-    data_dir: Path = field(default_factory=lambda: _env_path("CTRTUBE_DATA", _DEFAULT_DATA))
+    host: str = os.environ.get("POPCORN_HOST", "0.0.0.0")
+    port: int = int(os.environ.get("POPCORN_PORT", "8787"))
+    data_dir: Path = field(default_factory=lambda: _env_path("POPCORN_DATA", _DEFAULT_DATA))
     # Disk cap for finished transcodes (LRU), bytes.
-    cache_cap_bytes: int = int(float(os.environ.get("CTRTUBE_CACHE_GB", "10")) * 1024**3)
+    cache_cap_bytes: int = int(float(os.environ.get("POPCORN_CACHE_GB", "10")) * 1024**3)
     # Device logs and stats rotate when they pass this size.
     log_cap_bytes: int = 5 * 1024**2
 
     @property
     def db_path(self) -> Path:
-        return self.data_dir / "ctrtube.db"
+        return self.data_dir / "popcornplay.db"
 
     @property
     def thumbs_dir(self) -> Path:
@@ -85,9 +89,9 @@ def client_dir() -> Path:
     best, best_build = CLIENT_DIR, -1
     for d in (CLIENT_DIR, settings.data_dir / "client"):
         try:
-            build = int(json.loads((d / "ctrtube.build.json").read_text(encoding="utf-8")).get("build", 0))
+            build = int(json.loads((d / "popcornplay.build.json").read_text(encoding="utf-8")).get("build", 0))
         except (OSError, ValueError):
             continue
-        if build > best_build and (d / "ctrtube.cia").is_file():
+        if build > best_build and (d / "popcornplay.cia").is_file():
             best, best_build = d, build
     return best

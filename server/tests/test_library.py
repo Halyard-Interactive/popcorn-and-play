@@ -5,7 +5,7 @@ import subprocess
 
 import pytest
 
-from ctrtube import library, repack, tools
+from popcornplay import library, repack, tools
 
 VID = {"id": "abcdefghijk", "title": "A video", "channel": "Chan", "channel_id": "UC" + "x" * 22, "duration": 300,
        "views": 10, "published": 1700000000}  # fmt: skip
@@ -52,31 +52,31 @@ def test_debug_posts_over_a_tunnel_need_a_token(client):
 
 
 def test_dashboard_needs_the_key(client):
-    from ctrtube.routes.admin import admin_key
+    from popcornplay.routes.admin import admin_key
 
     ADMIN_KEY = admin_key()
     assert client.get("/admin/api/status").status_code == 403
     assert client.get("/admin", params={"key": "wrong"}).status_code == 403
     r = client.get("/admin", params={"key": ADMIN_KEY}, follow_redirects=False)
     assert r.status_code == 303
-    client.cookies.set("ctrtube_admin", ADMIN_KEY)
+    client.cookies.set("popcorn_admin", ADMIN_KEY)
     st = client.get("/admin/api/status").json()
     assert "devices" in st and "remote" in st
     # Changes need the header (a page elsewhere can't post here)...
     assert client.post("/admin/api/pair").status_code == 403
-    code = client.post("/admin/api/pair", headers={"X-CTRTube": "1"}).json()["code"]
+    code = client.post("/admin/api/pair", headers={"X-Popcorn": "1"}).json()["code"]
     assert len(code) == 6
     # ...and nothing works through a tunnel, key or not.
     assert client.get("/admin/api/status", headers={"X-Forwarded-For": "1.2.3.4"}).status_code == 403
 
 
 def test_health_tells_only_paired_devices_the_remote_address(client):
-    from ctrtube.remote import remote
+    from popcornplay.remote import remote
 
     remote.state, remote.url = "on", "https://pc.example.ts.net"
     try:
         assert client.get("/health").json()["remote"] == ""
-        from ctrtube import pairing
+        from popcornplay import pairing
 
         token = client.post("/pair", json={"code": pairing.new_code(), "name": "x"}).json()["token"]
         assert client.get("/health", headers={"Authorization": f"Bearer {token}"}).json()["remote"] == remote.url
@@ -87,7 +87,7 @@ def test_health_tells_only_paired_devices_the_remote_address(client):
 @pytest.mark.skipif(not tools.find("ffmpeg"), reason="needs ffmpeg")
 def test_repack_real_segment(tmp_path):
     """ffmpeg's own test sources through the real encoder settings, then repacked."""
-    from ctrtube import transcode
+    from popcornplay import transcode
 
     out = tmp_path / "seg"
     out.mkdir()

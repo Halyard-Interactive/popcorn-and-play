@@ -50,7 +50,7 @@ class ListGZip:
 
 def create_app() -> FastAPI:
     # No interactive API docs: with remote access on, this server faces the internet.
-    app = FastAPI(title="SoftTube Server", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+    app = FastAPI(title="Popcorn & Play Server", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     for module in (account, admin, core, debug, device, dl, feed, games, library, offline_routes, play, thumb, update):
         app.include_router(module.router)
     app.add_middleware(ListGZip)

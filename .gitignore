@@ -32,10 +32,10 @@ Thumbs.db
 .DS_Store
 
 # Generated install QR (contains this machine's LAN address)
-install-ctrtube-qr.png
+install-*-qr.png
 
 # Build manifest for the self-updater (written by tools/build.ps1)
-client/ctrtube.build.json
+client/popcornplay.build.json
 
 # Build and packaging output (PyInstaller work files hold this machine's paths)
 build/

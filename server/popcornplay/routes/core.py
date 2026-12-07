@@ -18,7 +18,8 @@ async def health(authorization: str | None = Header(default=None), x_3ds: str | 
     """Open endpoint: the 3DS uses it to find the server before pairing."""
     paired = pairing.device_for(pairing.token_from(authorization), x_3ds) is not None
     return {
-        "name": "ctrtube",
+        "name": "ctrtube",  # what 3DS apps before 1.0 look for, from the project's first name
+        "app": "popcornplay",
         "version": __version__,
         "api": API_VERSION,
         "ytdlp": tools.ytdlp_version(),

@@ -2,10 +2,11 @@
 
 A Cloudflare quick tunnel gets a new random address every time it starts, and a 3DS on a trip can't
 ask the PC for the new one. So the server writes its current address into a secret (unlisted) gist
-on the owner's GitHub account, through the GitHub CLI that's signed in on this PC. SoftTube reads
+on the owner's GitHub account, through the GitHub CLI that's signed in on this PC. The app reads
 the gist's raw address when the home address and the last known one don't answer.
 
-The gist holds nothing but {"softtube": "<address>", "at": <unix time>}. Its id is kept in the
+The gist holds nothing but {"softtube": "<address>", "at": <unix time>} (the app's earlier name; consoles
+out there look for that one). Its id is kept in the
 database (beacon_gist, beacon_user); the 3DS learns the raw address from /health at home, and builds
 made on this PC carry it too (tools/build.ps1).
 """

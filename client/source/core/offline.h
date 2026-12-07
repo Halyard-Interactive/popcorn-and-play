@@ -1,7 +1,7 @@
 // Downloads for watching with no connection. Your PC converts a video once (see the server's
 // offline.py); a background thread here copies it to the SD card, then it plays from the card.
 //
-// A download is a folder, sdmc:/3ds/ctrtube/offline/<id>_<quality>/: video.ctp (the segments),
+// A download is a folder, sdmc:/3ds/popcornplay/offline/<id>_<quality>/: video.ctp (the segments),
 // index.bin (where each starts), info.json (what /play would answer), thumbnails, "done" when
 // complete, "pos" (where you stopped).
 #pragma once

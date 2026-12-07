@@ -184,7 +184,7 @@ static bool perform(NetCtx* ctx, const char* path, bool post, const char* conten
     curl_easy_setopt(c, CURLOPT_NOSIGNAL, 1L);
     curl_easy_setopt(c, CURLOPT_CONNECTTIMEOUT_MS, 2500L);
     curl_easy_setopt(c, CURLOPT_TIMEOUT_MS, timeout_ms);
-    curl_easy_setopt(c, CURLOPT_USERAGENT, "SoftTube/" APP_VERSION " (New 3DS)");
+    curl_easy_setopt(c, CURLOPT_USERAGENT, "PopcornPlay/" APP_VERSION " (New 3DS)");
     curl_easy_setopt(c, CURLOPT_ACCEPT_ENCODING, "");  // thumbnails and lists come compressed (curl unpacks them)
     curl_easy_setopt(c, CURLOPT_WRITEFUNCTION, on_data);
     curl_easy_setopt(c, CURLOPT_WRITEDATA, out);
@@ -231,7 +231,7 @@ bool net_get_public(NetCtx* ctx, const char* url, HttpResp* out, long timeout_ms
     curl_easy_setopt(c, CURLOPT_NOSIGNAL, 1L);
     curl_easy_setopt(c, CURLOPT_CONNECTTIMEOUT_MS, 5000L);
     curl_easy_setopt(c, CURLOPT_TIMEOUT_MS, timeout_ms);
-    curl_easy_setopt(c, CURLOPT_USERAGENT, "SoftTube");
+    curl_easy_setopt(c, CURLOPT_USERAGENT, "PopcornPlay/" APP_VERSION);
     curl_easy_setopt(c, CURLOPT_FOLLOWLOCATION, 1L);
     curl_easy_setopt(c, CURLOPT_WRITEFUNCTION, on_data);
     curl_easy_setopt(c, CURLOPT_WRITEDATA, out);
@@ -270,7 +270,7 @@ bool net_get_stream_from(NetCtx* ctx, const char* path, unsigned long long from,
     curl_easy_setopt(c, CURLOPT_NOSIGNAL, 1L);
     curl_easy_setopt(c, CURLOPT_CONNECTTIMEOUT_MS, 2500L);
     curl_easy_setopt(c, CURLOPT_TIMEOUT_MS, timeout_ms);
-    curl_easy_setopt(c, CURLOPT_USERAGENT, "SoftTube/" APP_VERSION " (New 3DS)");
+    curl_easy_setopt(c, CURLOPT_USERAGENT, "PopcornPlay/" APP_VERSION " (New 3DS)");
     curl_easy_setopt(c, CURLOPT_ACCEPT_ENCODING, "");  // thumbnails and lists come compressed (curl unpacks them)
     curl_easy_setopt(c, CURLOPT_WRITEFUNCTION, on_stream);
     curl_easy_setopt(c, CURLOPT_WRITEDATA, &sc);

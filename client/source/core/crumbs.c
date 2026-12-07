@@ -14,7 +14,7 @@
 #define CRUMBS APP_DIR "/crumbs.log"
 #define PREV APP_DIR "/crumbs_prev.log"   // earlier runs' trouble, kept until the server has it
 #define HOME_LOG APP_DIR "/home.log"      // the last hand-over to the HOME menu, step by step
-#define HOME_LOG_RAW "/3ds/ctrtube/home.log"
+#define HOME_LOG_RAW "/3ds/popcornplay/home.log"
 #define SENT APP_DIR "/dumps_sent.txt"
 #define DUMPS "sdmc:/luma/dumps/arm11"
 #define CLEAN "-- clean exit"

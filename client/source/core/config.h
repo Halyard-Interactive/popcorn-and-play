@@ -1,8 +1,8 @@
-// Settings saved on the SD card at sdmc:/3ds/ctrtube/config.json.
+// Settings saved on the SD card at sdmc:/3ds/popcornplay/config.json.
 #pragma once
 #include <stdbool.h>
 
-#define APP_DIR "sdmc:/3ds/ctrtube"
+#define APP_DIR "sdmc:/3ds/popcornplay"
 #define CACHE_DIR APP_DIR "/cache"
 
 typedef struct {
@@ -43,7 +43,7 @@ enum { QUALITY_AUTO, QUALITY_LOW, QUALITY_STD, QUALITY_HIGH, QUALITY_ULTRA, QUAL
 #define DIM_CHOICES 5
 extern const int DIM_SECS[DIM_CHOICES];
 enum { SB_OFF, SB_SKIP, SB_ASK, SB_MARK, SB_MODE_COUNT };
-// SponsorBlock's categories, in the server's order (server/ctrtube/sponsor.py).
+// SponsorBlock's categories, in the server's order (server/popcornplay/sponsor.py).
 enum { SB_CAT_SPONSOR, SB_CAT_SELFPROMO, SB_CAT_INTERACTION, SB_CAT_INTRO, SB_CAT_OUTRO, SB_CAT_PREVIEW, SB_CAT_MUSIC,
        SB_CAT_FILLER, SB_CAT_COUNT };
 // Index of a SponsorBlock category name, or -1.
@@ -61,6 +61,9 @@ int config_settings_json(char* out, int cap);
 struct cJSON;
 bool config_apply_changes(const struct cJSON* changes);
 
+// Makes the app's folder on the SD card, carrying over the one it had under its earlier name. Call
+// before anything reads or writes there.
+void config_folder_init(void);
 void config_load(void);
 // Writes now, on the calling thread (SD writes take tens of ms: not for the UI thread).
 bool config_save(void);

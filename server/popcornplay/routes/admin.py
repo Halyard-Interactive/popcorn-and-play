@@ -25,7 +25,7 @@ from ..account import AccountError, account
 from ..remote import remote
 
 router = APIRouter()
-COOKIE = "ctrtube_admin"
+COOKIE = "popcorn_admin"
 COOKIE_AGE = 400 * 86400  # browsers cap cookies at 400 days
 WEB = Path(__file__).resolve().parent.parent / "web"  # PyInstaller keeps the package layout
 _key: tuple = (None, "")  # (database it came from, key)
@@ -56,8 +56,8 @@ def _has_key(request: Request) -> bool:
 
 def _check(request: Request) -> None:
     if not from_this_pc(request) or not _has_key(request):
-        raise HTTPException(status_code=403, detail="Open the dashboard from the SoftTube icon in the taskbar")
-    if request.method != "GET" and request.headers.get("x-ctrtube") != "1":
+        raise HTTPException(status_code=403, detail="Open the dashboard from the Popcorn & Play icon in the taskbar")
+    if request.method != "GET" and request.headers.get("x-popcorn") != "1":
         raise HTTPException(status_code=403, detail="Missing header")
 
 
@@ -76,7 +76,7 @@ async def page(request: Request, key: str = "") -> Response:
         return r
     if not _has_key(request):
         return HTMLResponse("<p style='font:16px sans-serif;color:#ccc;background:#0b0c10;padding:40px'>"
-                            "Open the dashboard from the SoftTube icon in the taskbar "
+                            "Open the dashboard from the Popcorn & Play icon in the taskbar "
                             "(double-click it, or right-click and choose Dashboard).</p>", status_code=403)  # fmt: skip
     return FileResponse(WEB / "dashboard.html", media_type="text/html", headers={"Cache-Control": "no-store"})
 
@@ -127,7 +127,7 @@ async def status() -> dict:
     await account.ensure_profile()  # once: name, @handle and picture for sign-ins from older versions
     primary, others = lan_ips()
     addr = f"{primary}:{settings.port}" if primary else ""
-    fbi = f"http://{primary}:{settings.port}/dl/ctrtube.cia" if primary else ""
+    fbi = f"http://{primary}:{settings.port}/dl/popcornplay.cia" if primary else ""
     code = db.kv_get("pair_code", "") or ""
     expires = int(db.kv_get("pair_expires", "0") or 0)
     return {
@@ -137,7 +137,7 @@ async def status() -> dict:
         "other_addresses": others,
         "fbi_url": fbi,
         "qr": _qr_svg(fbi) if fbi else "",
-        "cia_ready": (client_dir() / "ctrtube.cia").exists(),
+        "cia_ready": (client_dir() / "popcornplay.cia").exists(),
         "tools": {"ytdlp": tools.ytdlp_version(), "ffmpeg": tools.ffmpeg_version(), "deno": tools.deno_version()},
         "install": installer.progress,
         "pair": {"code": code, "expires_in": max(0, expires - int(time.time()))} if code and expires > time.time() else None,
@@ -181,7 +181,7 @@ def _offered_build() -> dict:
     import json
 
     try:
-        info = json.loads((client_dir() / "ctrtube.build.json").read_text(encoding="utf-8"))
+        info = json.loads((client_dir() / "popcornplay.build.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
     return {"version": info.get("version", ""), "build": info.get("build", 0)}

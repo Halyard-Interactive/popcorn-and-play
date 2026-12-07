@@ -1,7 +1,8 @@
 #---------------------------------------------------------------------------------
-# SoftTube 3DS client (internally still "ctrtube": file names and title ID stay, so updates work). Based on the devkitPro 3DS application template.
-#   make         -> ctrtube.3dsx (Homebrew Launcher / 3dslink)
-#   make cia     -> ctrtube.cia  (install with FBI); needs makerom + bannertool
+# Popcorn & Play, the 3DS app. Based on the devkitPro 3DS application template.
+# The title ID is the one it had as SoftTube, so installing it replaces that app.
+#   make         -> popcornplay.3dsx (Homebrew Launcher / 3dslink)
+#   make cia     -> popcornplay.cia  (install with FBI); needs makerom + bannertool
 #---------------------------------------------------------------------------------
 .SUFFIXES:
 
@@ -12,15 +13,15 @@ endif
 TOPDIR ?= $(CURDIR)
 include $(DEVKITARM)/3ds_rules
 
-APP_VERSION		:=	0.13.0
+APP_VERSION		:=	1.0.0
 # Set by tools/build.ps1 (yyMMddHHmm); the self-updater compares it.
 APP_BUILD		?=	0
-APP_TITLE		:=	SoftTube
-APP_DESCRIPTION	:=	YouTube for New 3DS
+APP_TITLE		:=	Popcorn & Play
+APP_DESCRIPTION	:=	YouTube on your New 3DS
 APP_AUTHOR		:=	Soft apps
 ICON			:=	meta/icon.png
 
-TARGET		:=	ctrtube
+TARGET		:=	popcornplay
 BUILD		:=	build
 SOURCES		:=	source source/core source/player source/ui source/ui/screens
 DATA		:=	data
@@ -146,9 +147,9 @@ LOGO		?=
 cia: all
 	@$(BANNERTOOL) makebanner -i meta/banner.png -a meta/banner.wav -o $(BUILD)/banner.bnr
 	@$(BANNERTOOL) makesmdh -s "$(APP_TITLE)" -l "$(APP_DESCRIPTION)" -p "$(APP_AUTHOR)" -i $(ICON) -o $(BUILD)/icon.icn
-	@$(MAKEROM) -f cia -o $(TARGET).cia -elf $(TARGET).elf -rsf ctrtube.rsf -target t -exefslogo $(if $(LOGO),-logo $(LOGO)) \
+	@$(MAKEROM) -f cia -o $(TARGET).cia -elf $(TARGET).elf -rsf popcornplay.rsf -target t -exefslogo $(if $(LOGO),-logo $(LOGO)) \
 		-banner $(BUILD)/banner.bnr -icon $(BUILD)/icon.icn \
-		-DAPP_TITLE="$(APP_TITLE)" -DAPP_PRODUCT_CODE="CTR-H-CTUB" -DAPP_UNIQUE_ID="0xC7B0E" \
+		-DAPP_TITLE="$(APP_TITLE)" -DAPP_PRODUCT_CODE="CTR-H-PPLY" -DAPP_UNIQUE_ID="0xC7B0E" \
 		-DAPP_ROMFS="$(ROMFS)" -DAPP_VERSION_MAJOR="0"
 	@echo built ... $(TARGET).cia
 

@@ -97,7 +97,7 @@ def _answers(url: str) -> bool:
 
     try:
         with urllib.request.urlopen(f"{url}/health", timeout=10) as r:
-            return b'"ctrtube"' in r.read(200)
+            return b'"ctrtube"' in r.read(200)  # (any version)
     except Exception:  # noqa: BLE001 - any failure: no
         return False
 

@@ -1,4 +1,4 @@
-// HTTP to the SoftTube server with libcurl. Each worker thread owns one NetCtx
+// HTTP to the Popcorn & Play server with libcurl. Each worker thread owns one NetCtx
 // (a curl handle), so connections are reused (keep-alive) per thread.
 #pragma once
 #include <stdbool.h>

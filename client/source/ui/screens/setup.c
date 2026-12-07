@@ -31,8 +31,8 @@ static bool s_dirty = true;
 
 static void rebuild(void) {
     C2D_TextBufClear(s_buf);
-    label_make(&s_title, s_buf, F_LARGE, "SoftTube", 300, 1);
-    label_make(&s_sub, s_buf, F_BODY, "Connect to SoftTube Server on your PC.", 340, 2);
+    label_make(&s_title, s_buf, F_LARGE, "Popcorn & Play", 300, 1);
+    label_make(&s_sub, s_buf, F_BODY, "Connect to Popcorn & Play Server on your PC.", 340, 2);
     label_make(&s_l_server, s_buf, F_HEAD, "Server", 120, 1);
     char addr[96];
     if (config_has_server()) snprintf(addr, sizeof addr, "%s:%d", g_config.host, g_config.port);
@@ -46,7 +46,7 @@ static void rebuild(void) {
     else if (s_step == ST_ERROR) btn = "Try again";
     else if (s_step == ST_CHECKING || s_step == ST_PAIRING) btn = "Connecting";
     label_make(&s_l_button, s_buf, F_HEAD, btn, 200, 1);
-    label_make(&s_hint, s_buf, F_META, "Start the server with: python -m ctrtube serve", 360, 1);
+    label_make(&s_hint, s_buf, F_META, "Start the server with: python -m popcornplay serve", 360, 1);
     s_dirty = false;
 }
 
@@ -76,7 +76,7 @@ static void check_run(void* arg, NetCtx* net) {
         const cJSON* ver = cJSON_GetObjectItemCaseSensitive(root, "version");
         j->ok = root && cJSON_IsString(name) && strcmp(name->valuestring, "ctrtube") == 0;
         if (j->ok && cJSON_IsString(ver)) snprintf(j->version, sizeof j->version, "%s", ver->valuestring);
-        if (!j->ok) snprintf(j->error, sizeof j->error, "That address isn't a SoftTube server.");
+        if (!j->ok) snprintf(j->error, sizeof j->error, "That address isn't a Popcorn & Play server.");
         cJSON_Delete(root);
     } else {
         snprintf(j->error, sizeof j->error, "%s", net_error_text(&r));
@@ -87,7 +87,7 @@ static void check_run(void* arg, NetCtx* net) {
 static void check_done(void* arg) {
     SetupJob* j = arg;
     if (j->ok) {
-        set_status(ST_PAIR, "Found SoftTube Server %s. Enter the code from its dashboard.", j->version);
+        set_status(ST_PAIR, "Found Popcorn & Play Server %s. Enter the code from its dashboard.", j->version);
         app_check_server();
     } else {
         s_retry = ST_ADDRESS;

@@ -5,7 +5,7 @@ import json
 
 
 def test_health_tells_a_paired_3ds_where_to_look(paired, client):
-    from ctrtube import db
+    from popcornplay import db
 
     db.kv_set("beacon_gist", "a" * 32)
     db.kv_set("beacon_user", "someone")
@@ -14,7 +14,7 @@ def test_health_tells_a_paired_3ds_where_to_look(paired, client):
 
 
 def test_beacon_writes_only_the_address(client, monkeypatch, tmp_path):
-    from ctrtube import beacon, db
+    from popcornplay import beacon, db
 
     calls = []
 
@@ -46,7 +46,7 @@ def test_beacon_writes_only_the_address(client, monkeypatch, tmp_path):
 
 
 def test_remote_retries_with_growing_pauses(client, monkeypatch):
-    from ctrtube import db, remote as remote_mod
+    from popcornplay import db, remote as remote_mod
 
     r = remote_mod.Remote()
     started = []
@@ -79,7 +79,7 @@ def test_remote_retries_with_growing_pauses(client, monkeypatch):
 
 
 def test_games_own_updaters_have_a_second_address(paired, monkeypatch, tmp_path):
-    from ctrtube.routes import games
+    from popcornplay.routes import games
 
     monkeypatch.setattr(games.Path, "home", lambda: tmp_path)
     pub = tmp_path / ".deedsdice" / "publish"
@@ -88,8 +88,8 @@ def test_games_own_updaters_have_a_second_address(paired, monkeypatch, tmp_path)
     (pub / "ceasedesist.cia").write_bytes(cia)
     (pub / "latest.json").write_text(json.dumps({"build": 2612051110, "version": "0.1.0", "size": len(cia),
                                                   "sha256": hashlib.sha256(cia).hexdigest(), "url": "/ceasedesist.cia"}))
-    assert paired.get("/games").status_code == 404  # SoftTube's app updates only itself: no list for it
-    del paired.headers["Authorization"]  # the games have no SoftTube token
+    assert paired.get("/games").status_code == 404  # the app updates only itself: no list of games
+    del paired.headers["Authorization"]  # the games have no pairing token
     latest = paired.get("/games/deedsdice/latest.json").json()
     assert latest == {"build": 2612051110, "version": "0.1.0", "sha256": hashlib.sha256(cia).hexdigest(),
                       "size": len(cia), "url": "/games/deedsdice/file"}  # fmt: skip
@@ -102,7 +102,7 @@ def test_games_own_updaters_have_a_second_address(paired, monkeypatch, tmp_path)
 
 
 def test_new_server_keeps_the_tunnel_an_older_one_left(client, monkeypatch):
-    from ctrtube import db, remote as remote_mod
+    from popcornplay import db, remote as remote_mod
 
     db.kv_set("remote_url", "https://kept.trycloudflare.com")
     monkeypatch.setattr(remote_mod, "_cloudflared_alive", lambda pid: False)

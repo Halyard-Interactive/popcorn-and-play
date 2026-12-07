@@ -1,4 +1,4 @@
-// Start-up screen: the SoftTube mark (a graphite squircle, a white play shape)
+// Start-up screen: the Popcorn & Play mark (a graphite squircle, a white play shape)
 // grows in on a spring, with a glow in your accent colour, the name fades up under it, then Home (or
 // Setup) takes over. The feed loads meanwhile, so Home opens filled. Any button
 // skips it.

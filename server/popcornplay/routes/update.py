@@ -1,6 +1,6 @@
 """/update: lets the installed app update itself from the latest build.
 
-tools/build.ps1 writes client/ctrtube.build.json next to ctrtube.cia. The
+tools/build.ps1 writes client/popcornplay.build.json next to popcornplay.cia. The
 3DS compares the build number with its own, downloads the .cia, checks its
 SHA-256 against this manifest, and installs it.
 """
@@ -20,11 +20,11 @@ router = APIRouter(dependencies=[Depends(require_device)])
 
 
 def _cia():
-    return client_dir() / "ctrtube.cia"
+    return client_dir() / "popcornplay.cia"
 
 
 def _info():
-    return client_dir() / "ctrtube.build.json"
+    return client_dir() / "popcornplay.build.json"
 
 _hash_cache: dict[tuple[int, int], str] = {}
 

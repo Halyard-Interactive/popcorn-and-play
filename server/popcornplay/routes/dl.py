@@ -13,13 +13,15 @@ from ..config import client_dir
 router = APIRouter()
 
 FILES = {
-    "ctrtube.cia": "application/octet-stream",
-    "ctrtube.3dsx": "application/octet-stream",
+    "popcornplay.cia": "application/octet-stream",
+    "popcornplay.3dsx": "application/octet-stream",
 }
+OLD_NAMES = {"ctrtube.cia": "popcornplay.cia"}  # install codes made before the app was renamed
 
 
 @router.api_route("/dl/{name}", methods=["GET", "HEAD"])
 async def download(name: str) -> FileResponse:
+    name = OLD_NAMES.get(name, name)
     if name not in FILES:
         raise HTTPException(status_code=404, detail="Not found")
     path = client_dir() / name

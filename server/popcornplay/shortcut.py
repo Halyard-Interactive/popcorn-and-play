@@ -1,5 +1,5 @@
-"""The Start menu entry: "SoftTube Server", pointing at this app wherever it is.
-An entry left from the app's earlier name (CTRTube Server) is removed."""
+"""The Start menu entry: "Popcorn & Play Server", pointing at this app wherever it is.
+Entries left from the app's earlier names are removed."""
 
 from __future__ import annotations
 
@@ -8,8 +8,8 @@ import subprocess
 import sys
 from pathlib import Path
 
-NAME = "SoftTube Server"
-OLD_NAMES = ("CTRTube Server",)
+NAME = "Popcorn & Play Server"
+OLD_NAMES = ("SoftTube Server", "CTRTube Server")
 
 
 def _programs() -> Path:
@@ -31,7 +31,7 @@ def ensure() -> None:
     script = (
         "$s = (New-Object -ComObject WScript.Shell).CreateShortcut($env:ST_LNK); "
         "$s.TargetPath = $env:ST_EXE; $s.WorkingDirectory = $env:ST_DIR; "
-        "$s.Description = 'SoftTube Server: YouTube for your New 3DS'; $s.Save()"
+        "$s.Description = 'Popcorn & Play Server: YouTube for your New 3DS'; $s.Save()"
     )
     try:
         folder.mkdir(parents=True, exist_ok=True)

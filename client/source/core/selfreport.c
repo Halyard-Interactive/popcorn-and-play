@@ -109,7 +109,7 @@ void selfreport_run(SelfReport* r) {
 size_t selfreport_json(const SelfReport* r, char* out, size_t cap) {
     float ratio = r->bench_fast_ms > 0 ? r->bench_slow_ms / r->bench_fast_ms : 0.0f;
     int n = snprintf(out, cap,
-                     "{\"app\":\"ctrtube\",\"version\":\"" APP_VERSION "\",\"new3ds\":%s,"
+                     "{\"app\":\"popcornplay\",\"version\":\"" APP_VERSION "\",\"new3ds\":%s,"
                      "\"bench_slow_ms\":%.1f,\"bench_fast_ms\":%.1f,\"speedup_ratio\":%.2f,"
                      "\"speedup_ok\":%s,\"cores\":[%d,%d,%d,%d],\"cpu_limit\":%u,"
                      "\"linear_free_kb\":%u,\"app_free_kb\":%u,\"mvd_init\":\"0x%08lX\",\"mvd_ok\":%s,"

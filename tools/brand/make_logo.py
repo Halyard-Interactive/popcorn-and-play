@@ -29,7 +29,7 @@ How the layouts draw each texture (all four are ETC1: colour, no alpha):
                  row the reveal flash. The bead fade reads its brightness, so
                  the flash colour must stay light.
 
-Run: python tools/brand/make_logo.py ctrtube [--preview out.gif]
+Run: python tools/brand/make_logo.py popcornplay [--preview out.gif]
 Writes client/meta/logo.bin; the .cia build passes it to makerom (-logo).
 """
 
@@ -291,7 +291,7 @@ def preview(darc: bytes, shown: dict, path: Path) -> None:
 
 def main() -> None:
     args = sys.argv[1:]
-    app = APPS[args[0] if args and not args[0].startswith("-") else "ctrtube"]
+    app = APPS[args[0] if args and not args[0].startswith("-") else "popcornplay"]
     blob, shown, darc = build(app)
     OUT.write_bytes(blob)
     used = len(blob.rstrip(b"\0"))
