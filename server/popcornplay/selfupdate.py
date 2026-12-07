@@ -9,6 +9,9 @@ files with their sizes and SHA-256. The 3DS reads it too and updates on its own;
             program in place, starts it, and goes back to the old one if the new one doesn't answer
 
 Files only ever come from this project's own releases, whatever latest.json says.
+
+yt-dlp has its own updates (installer.py), far more often. A PC can stay on for weeks, so they're looked for
+here too, and the program restarts itself to use one, also when no 3DS is on.
 """
 
 from __future__ import annotations
@@ -22,7 +25,7 @@ from typing import Callable
 
 import httpx
 
-from . import __version__, db
+from . import __version__, db, installer
 from .config import FROZEN, settings
 
 RELEASES = "https://github.com/ShadowsDistant/popcorn-and-play/releases"
@@ -37,6 +40,8 @@ NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,60}$")
 # idle | checking | current | available | downloading | ready | restarting | failed
 status: dict = {"state": "idle", "version": "", "notes": "", "error": "", "progress": 0.0}
 swap: Callable[[Path, str], None] | None = None  # set by tray.py
+restart: Callable[[], None] | None = None  # set by tray.py
+_refused: set[str] = set()  # yt-dlp versions this program couldn't start with
 _lock = threading.Lock()
 _file: Path | None = None
 
@@ -161,16 +166,41 @@ def run(install: bool) -> None:
         _lock.release()
 
 
+def use_new_ytdlp() -> None:
+    """Restart with a yt-dlp that has been downloaded, if no 3DS is on."""
+    new = installer.waiting_ytdlp()
+    if not new or new in _refused or not restart or in_use() or not _lock.acquire(blocking=False):
+        return
+    try:
+        print(f"[yt-dlp] restarting to use {new}", flush=True)
+        restart()
+    except Exception as e:  # noqa: BLE001 - carry on with the one in use
+        _refused.add(new)
+        print(f"[yt-dlp] {e!r}", flush=True)
+    finally:
+        _lock.release()
+
+
 def start(stop: threading.Event) -> None:
     """Look now and then, for as long as the app runs."""
 
     def loop() -> None:
-        wait = FIRST_LOOK
-        while not stop.wait(wait):
+        look_at = time.monotonic() + FIRST_LOOK
+        ytdlp_at = time.monotonic() + PERIOD  # (tray.py looks at the start)
+        while not stop.wait(60):
+            now = time.monotonic()
             try:
-                run(install=False)
+                if now >= look_at:
+                    look_at = now + PERIOD
+                    run(install=False)
+                    if status["state"] == "ready":  # fetched, waiting for a quiet moment
+                        look_at = now + 900
+                if FROZEN and now >= ytdlp_at:
+                    ytdlp_at = now + PERIOD
+                    print(f"[yt-dlp] {installer.update_ytdlp()}", flush=True)
+                if FROZEN and not stop.is_set():
+                    use_new_ytdlp()
             except Exception as e:  # noqa: BLE001 - never takes the app down
                 print(f"[update] {e!r}", flush=True)
-            wait = 900 if status["state"] == "ready" else PERIOD  # fetched, waiting for a quiet moment
 
     threading.Thread(target=loop, name="self-update", daemon=True).start()

@@ -72,7 +72,7 @@ Everything works by touch too. Both skip times can be changed in Settings.
 
 **There's no sound.** The 3DS needs its DSP firmware dumped once. In Luma3DS, press L + Down + SELECT, then choose Miscellaneous options and Dump DSP firmware.
 
-**Videos stopped loading.** YouTube changes often. The PC program updates yt-dlp each time it starts, and the dashboard has a button for it under Helpers.
+**Videos stopped loading.** YouTube changes often. The PC program looks for a newer yt-dlp a few times a day and starts using it when no 3DS is on. The dashboard has a button for it under Helpers.
 
 **Something else.** [Open an issue](https://github.com/ShadowsDistant/popcorn-and-play/issues) with your console model and the version shown on the title screen. So far this has been tested on one New 3DS XL, so reports from other models help.
 

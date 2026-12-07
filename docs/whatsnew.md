@@ -1,4 +1,4 @@
-# 1.0.1
+# 1.0.2
 
 SoftTube is now Popcorn & Play, with a new title screen, menus and settings. Updates come from GitHub, on any Wi-Fi.
 
@@ -12,6 +12,7 @@ SoftTube is now Popcorn & Play, with a new title screen, menus and settings. Upd
 
 ## Fixed since 1.0.0
 
+- The PC program gets newer versions of yt-dlp again, which it needs whenever YouTube changes something. Before, an update failed while the old version was in use.
 - When the PC program restarts or updates, it holds on to its internet address, so a 3DS that's away from home stays connected.
 
 ## Coming from SoftTube

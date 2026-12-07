@@ -54,31 +54,34 @@ def _version_at(port: int) -> str:
         return ""
 
 
+def hand_over(exe: Path, version: str, port: int, stop_serving, wait: float = 120) -> None:
+    """Stop serving, start `exe` and return once it answers as `version`. If it doesn't, it's stopped again."""
+    stop_serving()
+    env = {k: v for k, v in os.environ.items() if not k.startswith("_PYI")}
+    env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"  # a program of its own, not a helper of this one
+    child = subprocess.Popen([str(exe), "--tray", "--updated"], cwd=exe.parent, env=env, close_fds=True)
+    end = time.monotonic() + wait
+    while time.monotonic() < end:
+        if _version_at(port) == version:
+            print(f"[update] version {version} is running", flush=True)
+            return
+        if child.poll() is not None:
+            raise RuntimeError(f"it ended at once (code {child.returncode})")
+        time.sleep(1)
+    subprocess.run(["taskkill", "/T", "/F", "/PID", str(child.pid)], capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW)
+    raise RuntimeError("it didn't answer")
+
+
 def swap_program(exe: Path, new: Path, version: str, port: int, stop_serving, start_serving, wait: float = 120) -> None:
     """Put the new program where this one is and start it. If it doesn't answer, put this one back and
     carry on: a PC that's far away must never be left without a server. Returns once the new one runs."""
     old = exe.with_name(exe.stem + ".old.exe")
     old.unlink(missing_ok=True)
     exe.rename(old)  # Windows lets a running program be renamed, not overwritten
-    child = None
     try:
         shutil.copyfile(new, exe)
-        stop_serving()
-        env = {k: v for k, v in os.environ.items() if not k.startswith("_PYI")}
-        env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"  # a program of its own, not a helper of this one
-        child = subprocess.Popen([str(exe), "--tray", "--updated"], cwd=exe.parent, env=env, close_fds=True)
-        end = time.monotonic() + wait
-        while time.monotonic() < end:
-            if _version_at(port) == version:
-                print(f"[update] version {version} is running", flush=True)
-                return
-            if child.poll() is not None:
-                raise RuntimeError(f"it ended at once (code {child.returncode})")
-            time.sleep(1)
-        raise RuntimeError("it didn't answer")
+        hand_over(exe, version, port, stop_serving, wait)
     except Exception:
-        if child is not None and child.poll() is None:
-            subprocess.run(["taskkill", "/T", "/F", "/PID", str(child.pid)], capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW)
         for _ in range(20):  # its file can stay locked for a moment
             try:
                 exe.unlink(missing_ok=True)
@@ -106,7 +109,7 @@ def _tidy_after_update() -> None:
 
 
 def run(port: int | None = None, updated: bool = False) -> int:
-    from . import installer, selfupdate
+    from . import __version__, installer, selfupdate
     from .config import FROZEN, settings
 
     if port:
@@ -210,6 +213,8 @@ def run(port: int | None = None, updated: bool = False) -> int:
 
     def start_serving() -> None:
         nonlocal server, thread
+        if not paused.is_set():
+            return  # it never stopped
         server = new_server()
         thread = threading.Thread(target=server.run, name="server", daemon=True)
         thread.start()
@@ -217,6 +222,15 @@ def run(port: int | None = None, updated: bool = False) -> int:
 
     def swap(new: Path, version: str) -> None:
         swap_program(Path(sys.executable), new, version, settings.port, stop_serving, start_serving)
+        stopping.set()
+        icon.stop()
+
+    def restart() -> None:
+        try:
+            hand_over(Path(sys.executable), __version__, settings.port, stop_serving)
+        except Exception:
+            start_serving()
+            raise
         stopping.set()
         icon.stop()
 
@@ -239,7 +253,8 @@ def run(port: int | None = None, updated: bool = False) -> int:
         elif not updated:
             icon.notify("Running in the background. Double-click the icon for the dashboard.", "Popcorn & Play")
         if FROZEN:
-            selfupdate.swap = swap
+            installer.tidy_pylib()
+            selfupdate.swap, selfupdate.restart = swap, restart
             selfupdate.start(stopping)
             msg = installer.update_ytdlp()
             print(f"[yt-dlp] {msg}", flush=True)

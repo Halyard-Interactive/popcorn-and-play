@@ -25,7 +25,8 @@ $short = (($rest.Trim() -split "`n`n")[0] -replace "`n", " ").Trim()
 if ($short.Length -gt 190) { throw "The first paragraph of docs/whatsnew.md is $($short.Length) characters; the 3DS has room for 190" }
 
 if (-not $SkipBuild) {
-  & "$root\tools\build.ps1" cia -NoBeacon   # nothing about this PC in what's handed out
+  & "$root\tools\build.ps1" clean | Out-Null   # nothing left over from a test build's settings
+  & "$root\tools\build.ps1" cia -NoBeacon  # nothing about this PC in what's handed out
   if ($LASTEXITCODE -ne 0) { throw "the 3DS app didn't build" }
   & "$root\tools\build_server.ps1"
   if ($LASTEXITCODE -ne 0) { throw "the Windows app didn't build" }

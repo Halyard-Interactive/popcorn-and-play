@@ -12,8 +12,10 @@ as wheels in <data>/pylib and loads them ahead of the copy it was built with.
 
 from __future__ import annotations
 
+import hashlib
 import io
 import json
+import re
 import shutil
 import sys
 import threading
@@ -92,47 +94,85 @@ def install(name: str) -> dict:
 
 # ---- yt-dlp as wheels (Windows app) ----------------------------------------------------------------
 
-PYLIB_PACKAGES = ("yt-dlp", "yt-dlp-ejs")
+PYPI = "https://pypi.org/pypi"
 
 
 def pylib_dir() -> Path:
     return settings.data_dir / "pylib"
 
 
+def _chosen() -> list[Path]:
+    """The wheels to load: the newest yt-dlp and the yt-dlp-ejs it was made for."""
+    d = pylib_dir()
+    try:
+        wheels = [d / Path(n).name for n in json.loads((d / "current.json").read_text(encoding="utf-8"))]
+        if wheels and all(w.is_file() for w in wheels):
+            return wheels
+    except (OSError, ValueError, TypeError):
+        pass
+    newest: dict[str, Path] = {}  # from before 1.0.2, which kept no list
+    for w in sorted(d.glob("*.whl"), key=lambda w: [int(x) for x in re.findall(r"\d+", w.name.split("-")[1])]):
+        newest[w.name.split("-")[0]] = w
+    return list(newest.values())
+
+
 def activate_pylib() -> None:
     """Put downloaded wheels ahead of the bundled packages. Call before importing yt_dlp."""
-    d = pylib_dir()
-    if not d.exists():
-        return
-    for whl in sorted(d.glob("*.whl")):
+    for whl in _chosen():
         if str(whl) not in sys.path:
             sys.path.insert(0, str(whl))
 
 
+def tidy_pylib() -> None:
+    """Delete wheels no longer used. Only once this program is up: until then the one before may still go on
+    with its own. (And never right after a download: Windows doesn't delete a file that's in use.)"""
+    keep = {str(w) for w in _chosen()} | set(sys.path)
+    for f in pylib_dir().glob("*"):
+        if f.suffix in (".whl", ".tmp") and str(f) not in keep:
+            try:
+                f.unlink()
+            except OSError:
+                pass  # next time
+
+
+def waiting_ytdlp() -> str:
+    """A yt-dlp that's downloaded but not in use yet (its file's name), or ""."""
+    return next((w.name for w in _chosen() if w.name.startswith("yt_dlp-") and str(w) not in sys.path), "")
+
+
 def update_pylib(timeout: float = 20) -> str:
-    """Download the newest yt-dlp wheels if PyPI has newer ones. Takes effect at the next start."""
+    """Download the newest yt-dlp if PyPI has a newer one. It's used from the program's next start."""
     d = pylib_dir()
     d.mkdir(parents=True, exist_ok=True)
-    changed = []
+    before = [w.name for w in _chosen()]
+    names = []
     with httpx.Client(timeout=timeout, follow_redirects=True, headers={"User-Agent": "popcornplay-server"}) as c:
-        for pkg in PYLIB_PACKAGES:
-            meta = c.get(f"https://pypi.org/pypi/{pkg}/json").json()
-            version = meta["info"]["version"]
-            wheel = next((u for u in meta["urls"] if u["filename"].endswith("py3-none-any.whl")), None)
-            if not wheel:
-                continue
-            target = d / wheel["filename"]
-            if target.exists():
-                continue
-            data = c.get(wheel["url"]).content
-            tmp = target.with_suffix(".tmp")
-            tmp.write_bytes(data)
-            prefix = pkg.replace("-", "_") + "-"
-            for old in d.glob(prefix + "*.whl"):
-                old.unlink(missing_ok=True)
-            tmp.replace(target)
-            changed.append(f"{pkg} {version}")
-    return ("Downloaded " + ", ".join(changed) + ". It's used from the next start.") if changed else "yt-dlp is up to date"
+
+        def get(url: str) -> httpx.Response:
+            r = c.get(url)
+            r.raise_for_status()
+            return r
+
+        meta = get(f"{PYPI}/yt-dlp/json").json()
+        version = meta["info"]["version"]
+        pin = next((m.group(1) for r in meta["info"].get("requires_dist") or [] if (m := re.match(r"yt-dlp-ejs==([\w.]+)", r))), "")
+        for m in (meta, get(f"{PYPI}/yt-dlp-ejs/{pin}/json" if pin else f"{PYPI}/yt-dlp-ejs/json").json()):
+            wheel = next(u for u in m["urls"] if u["filename"].endswith("py3-none-any.whl"))
+            target = d / Path(wheel["filename"]).name
+            if not target.exists():
+                data = get(wheel["url"]).content
+                if hashlib.sha256(data).hexdigest() != wheel["digests"]["sha256"]:
+                    raise ValueError("the download was damaged")
+                tmp = target.with_suffix(".tmp")
+                tmp.write_bytes(data)
+                tmp.replace(target)
+            names.append(target.name)
+    if sorted(names) == sorted(before):
+        return "yt-dlp is up to date"
+    tmp = d / "current.tmp"
+    tmp.write_text(json.dumps(names), encoding="utf-8")
+    tmp.replace(d / "current.json")
+    return f"Downloaded yt-dlp {version}. It's put to use once no 3DS is on."
 
 
 def update_ytdlp() -> str:
@@ -140,30 +180,7 @@ def update_ytdlp() -> str:
         try:
             return update_pylib()
         except Exception as e:  # noqa: BLE001
-            return f"Couldn't check for a newer yt-dlp ({e})"
+            return f"Couldn't get a newer yt-dlp ({e})"
     from . import tools
 
     return tools.update_ytdlp()
-
-
-def bundled_versions() -> dict:
-    out = {}
-    for whl in pylib_dir().glob("*.whl") if pylib_dir().exists() else []:
-        try:
-            with zipfile.ZipFile(whl) as z:
-                for n in z.namelist():
-                    if n.endswith(".dist-info/METADATA"):
-                        for line in z.read(n).decode("utf-8", "replace").splitlines():
-                            if line.startswith("Version:"):
-                                out[whl.name.split("-")[0]] = line.split(":", 1)[1].strip()
-                                break
-        except (zipfile.BadZipFile, OSError):
-            continue
-    return out
-
-
-def pypi_latest(pkg: str = "yt-dlp") -> str | None:
-    try:
-        return json.loads(httpx.get(f"https://pypi.org/pypi/{pkg}/json", timeout=8).text)["info"]["version"]
-    except Exception:  # noqa: BLE001
-        return None
