@@ -1713,7 +1713,8 @@ void player_toggle_pause(void) {
 
 void player_seek(float t) {
     LightLock_Lock(&P.mx);
-    if (!P.sid[0] || P.state == PL_ERROR) {
+    bool opened = P.sid[0] || (P.local && P.info.ready && !P.open_pending);  // a download has no session with the PC
+    if (!opened || P.state == PL_ERROR) {
         LightLock_Unlock(&P.mx);
         return;
     }
