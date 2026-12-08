@@ -158,18 +158,17 @@ enum { PREP_TAKE_NONE, PREP_TAKE_GOT, PREP_TAKE_WAIT };
 static int prep_take(const char* id, const char* quality, char** json, size_t* json_len, void** seg, size_t* seg_len,
                      int* seg_n, int* step, float* seg_ms);
 
-// The speed of this connection, as the last videos found it (0: not known). Home and away are two connections.
-static volatile float s_known_kbps;
-static volatile bool s_known_remote;
+// The speed of the connection, as the last videos found it (0: not known), at home and away. It's kept on the card
+// (core/record.c), so the first video of the day starts in a quality that fits too.
+static volatile float s_known[2];
+
+void player_speeds(float out[2]) { out[0] = s_known[0], out[1] = s_known[1]; }
+void player_set_speeds(const float in[2]) { s_known[0] = in[0], s_known[1] = in[1]; }
 
 static double now_s(void) { return (double)svcGetSystemTick() / SYSCLOCK_ARM11; }
 
-static float known_kbps(void) { return s_known_remote == net_using_remote() ? s_known_kbps : 0; }
-
-static void learn_kbps(float kbps) {
-    s_known_kbps = kbps;
-    s_known_remote = net_using_remote();
-}
+static float known_kbps(void) { return s_known[net_using_remote() ? 1 : 0]; }
+static void learn_kbps(float kbps) { s_known[net_using_remote() ? 1 : 0] = kbps; }
 
 static void steps_for(Steps* s, const char* quality) { steps_begin(s, step_index(quality), known_kbps(), net_using_remote(), now_s()); }
 
@@ -1224,8 +1223,9 @@ static struct {
     LightLock mx;
     Thread thread;
     int state;
+    bool awaited;     // Play has been pressed and waits for it
     unsigned ticket;  // changes whenever the slot is given up: a late answer for an old ticket is stopped
-    char id[16], quality[16], lang[16];
+    char id[16], quality[16], lang[16], next[16];
     int sb;
     int step;  // the quality its first segment comes in
     char sid[24];
@@ -1251,6 +1251,7 @@ static void prep_clear_locked(void) {
     PR.json = NULL;
     PR.seg = NULL;
     PR.json_len = PR.seg_len = 0;
+    PR.awaited = false;
     PR.state = PREP_IDLE;
     PR.id[0] = PR.sid[0] = 0;
     PR.at = 0;
@@ -1265,9 +1266,17 @@ static void prep_stop(NetCtx* net, const char* sid) {
     http_resp_free(&r);
 }
 
+// Still wanted? Once Play waits for it, only if it's nearly there: on a slow connection the player has a smaller one
+// sooner than the rest of this one.
 static bool prep_wanted(const NetPiece* p, void* user) {
-    (void)p;
-    return *(unsigned*)user == PR.ticket;
+    if (*(unsigned*)user != PR.ticket) return false;
+    if (!PR.awaited || PR.step <= 0 || !p->first || p->size == 0) return true;
+    float ms = (float)((svcGetSystemTick() - p->first) / CPU_TICKS_PER_MSEC);
+    if (ms < 300 || p->len <= p->from) return true;
+    float kbps = (float)(p->len - p->from) * 8.0f / ms;
+    if ((float)(p->size - p->len) * 8.0f / kbps < 2500.0f) return true;
+    learn_kbps(kbps);
+    return false;
 }
 
 static void prep_thread(void* arg) {
@@ -1283,8 +1292,9 @@ static void prep_thread(void* arg) {
         PR.ndrop = 0;
         bool go = PR.state == PREP_WANTED;
         unsigned ticket = PR.ticket;
-        char id[16], quality[16], lang[16];
+        char id[16], quality[16], lang[16], next[16];
         snprintf(id, sizeof id, "%s", PR.id);
+        snprintf(next, sizeof next, "%s", PR.next);
         snprintf(quality, sizeof quality, "%s", PR.quality);
         snprintf(lang, sizeof lang, "%s", PR.lang);
         int sb = PR.sb;
@@ -1300,8 +1310,8 @@ static void prep_thread(void* arg) {
         Steps steps;
         steps_for(&steps, quality);
         int step = may_step() && step_index(quality) >= 0 ? steps.cur : -1;
-        snprintf(path, sizeof path, "/play/%s?quality=%s&t=-1&lang=%s&sb=%d&prepare=1&first=%s", id, quality, lang, sb,
-                 step >= 0 ? STEP_NAME[step] : "");
+        snprintf(path, sizeof path, "/play/%s?quality=%s&t=-1&lang=%s&sb=%d&prepare=1&first=%s&next=%s", id, quality, lang, sb,
+                 step >= 0 ? STEP_NAME[step] : "", next);
         HttpResp r;
         bool ok = net_post(net, path, "application/json", "", 0, &r, 30000);
         cJSON* root = ok ? cJSON_ParseWithLength(r.data, r.len) : NULL;
@@ -1368,7 +1378,7 @@ static void prep_thread(void* arg) {
     net_ctx_free(net);
 }
 
-bool player_prepare(const char* video_id, const char* quality) {
+bool player_prepare(const char* video_id, const char* quality, const char* next) {
     if (!g_config.playback_plus || !video_id || !video_id[0] || !quality || !PR.thread) return false;
     // Not while a video still needs the connection (it would compete for it).
     PlayerState st = P.state;
@@ -1384,6 +1394,7 @@ bool player_prepare(const char* video_id, const char* quality) {
         snprintf(PR.quality, sizeof PR.quality, "%s", quality);
         snprintf(PR.lang, sizeof PR.lang, "%s", lang);
         PR.sb = sb;
+        snprintf(PR.next, sizeof PR.next, "%s", next ? next : "");
         PR.state = PREP_WANTED;
     }
     LightLock_Unlock(&PR.mx);
@@ -1402,6 +1413,7 @@ static int prep_take(const char* id, const char* quality, char** json, size_t* j
     bool same = strcmp(PR.id, id) == 0 && strcmp(PR.quality, quality) == 0 && strcmp(PR.lang, lang) == 0 && PR.sb == sb;
     bool match = same && PR.state == PREP_READY && PR.json;
     if (same && PR.state != PREP_IDLE && PR.state != PREP_READY) {  // (asking twice would only slow it down)
+        PR.awaited = true;
         LightLock_Unlock(&PR.mx);
         return PREP_TAKE_WAIT;
     }
@@ -1415,6 +1427,7 @@ static int prep_take(const char* id, const char* quality, char** json, size_t* j
         *seg_ms = PR.seg_ms;
         PR.json = NULL;
         PR.seg = NULL;
+        PR.awaited = false;
         PR.state = PREP_IDLE;  // the session is the player's now: not dropped
         PR.id[0] = PR.sid[0] = 0;
         PR.ticket++;

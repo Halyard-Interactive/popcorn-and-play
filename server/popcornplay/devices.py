@@ -17,7 +17,6 @@ SCHEMA: dict[str, tuple] = {
     "quality": ("int", 0, 6),  # 0 auto, 1 low, 2 standard, 3 high, 4 ultra, 5 audio only, 6 ultra+ (from 1080p)
     "audio_lang": ("str", 12),  # "" = the console's language, "orig" = the video's own
     "accent": ("int", 0, 31),
-    "theme": ("int", 0, 31),
     "sound_on": ("bool",),
     "sound_volume": ("int", 0, 100),
     "hide_shorts": ("bool",),

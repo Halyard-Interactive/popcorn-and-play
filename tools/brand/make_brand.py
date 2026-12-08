@@ -2,8 +2,8 @@
 
   HOME Menu  icon.png (48x48), banner.png (256x128) and banner.wav in client/meta
   PC         icon.png, popcornplay.ico and hero.jpg in server/popcornplay/web, for the tray and dashboard
-  the app    client/gfx/pics/*.png and the .t3s lists that turn them into textures: the title screen and
-             its opening, the room, the television videos are shown on, the walnut table, the curtain
+  the app    client/gfx/pics/*.png and the .t3s lists that turn them into textures: the name, popcorn, what you
+             earn, the curtain (the rooms come from tools/brand/make_rooms.py)
 
 The renders come from tools/brand/tv_scene.py (Blender), so a normal build only puts them together.
 --render makes them again.
@@ -13,6 +13,7 @@ Run: python tools/brand/make_brand.py [--preview out.png] [--render <blender.exe
 
 from __future__ import annotations
 
+import json
 import math
 import subprocess
 import sys
@@ -118,16 +119,7 @@ def render_art(blender: str, jobs: list[str]) -> None:
         ART.mkdir(exist_ok=True)
         for p in Path(tmp).glob("*.png"):
             if p.name != "screen.png":
-                keep_art(p)
-
-
-def keep_art(p: Path) -> None:
-    im = Image.open(p)
-    if p.name.startswith("title_fill") and p.name != "title_fill0.png":
-        im = im.convert("RGB").crop(tuple(3 * v for v in FILL_BOX))  # only the bucket changes
-    elif p.name in ("title_dark.png", "title_fill0.png", "title_on.png", "set_room.png", "wood.png", "wide.png"):
-        im = im.convert("RGB")
-    im.save(ART / p.name, optimize=True)
+                Image.open(p).save(ART / p.name, optimize=True)
 
 
 TEAL_LIGHT, TEAL, TEAL_DEEP = "#2FB5AC", "#17877F", "#0B4F50"
@@ -219,18 +211,31 @@ def lettering(size: float, scale: float) -> Image.Image:
     return out
 
 
+def room(view: str) -> Image.Image:
+    """The living room (tools/brand/make_rooms.py), the play glyph on its television."""
+    im = Image.open(ART / f"movie_night_{view}.png").convert("RGB")
+    x, y, w, h = json.loads((ART / f"movie_night_{view}.json").read_text())
+    pic = tv_picture(1024).resize((round(w), round(h)), Image.Resampling.LANCZOS)
+    im.paste(pic, (round(x), round(y)))
+    return im.convert("RGBA")
+
+
 def hero() -> Image.Image:
     """The wide scene with the name over it, 1920x720 (the README, the PC's dashboard)."""
-    img = Image.open(ART / "wide.png").convert("RGBA")
-    name = lettering(44, 3.1)
-    img.alpha_composite(name, ((img.width - name.width) // 2, 14))
+    img = room("wide").resize((1920, 720), Image.Resampling.LANCZOS)
+    name = lettering(41, 3.1)
+    img.alpha_composite(name, ((img.width - name.width) // 2, 22))
     return img.convert("RGB")
 
 
 def banner_full(k: int = 4) -> Image.Image:
-    """The banner at k times its size (k up to 4 keeps the render's detail)."""
-    img = Image.open(ART / "tv_banner.png").convert("RGB").resize((256 * k, 128 * k), Image.Resampling.LANCZOS).convert("RGBA")
-    name = lettering(31, k)
+    """The banner at k times its size."""
+    im = room("title")
+    w, h = im.size
+    top = round(h * 0.115)
+    img = im.crop((0, top, w, top + w // 2)).resize((256 * k, 128 * k), Image.Resampling.LANCZOS)
+    img = Image.fromarray(np.clip(np.asarray(img).astype(np.float32) * (1.18, 1.18, 1.18, 1), 0, 255).astype(np.uint8), "RGBA")  # (the HOME Menu's screen is dim)
+    name = lettering(29, k)
     img.alpha_composite(name, ((img.width - name.width) // 2, 0), (0, round(1.5 * k)))
     return img.convert("RGB")
 
@@ -259,105 +264,52 @@ def diffuse4(img: Image.Image) -> Image.Image:
 
 
 # ---- the app's pictures ------------------------------------------------------------------------------
-
-TOP, BOTTOM = (400, 240), (320, 240)
-FILL_BOX = (280, 96, 380, 240)  # the bucket on the title screen: all that changes as it fills
+# (The rooms are made by tools/brand/make_rooms.py, straight into client/romfs/rooms.)
 
 
-def fit(name: str, size: tuple[int, int]) -> Image.Image:
-    return Image.open(ART / name).resize(size, Image.Resampling.LANCZOS)
-
-
-def shade(im: Image.Image, top: float, bottom: float, start: float = 0.0) -> Image.Image:
-    """Darken towards the bottom (from `start` of the way down): light words stand there."""
-    a = np.asarray(im.convert("RGB")).astype(np.float32)
-    y = np.clip((np.linspace(0, 1, a.shape[0]) - start) / (1 - start), 0, 1)
-    y = y * y * (3 - 2 * y)
-    return Image.fromarray(np.clip(a * (top + (bottom - top) * y)[:, None, None], 0, 255).astype(np.uint8), "RGB")
-
-
-def television() -> Image.Image:
-    """The wide set, its screen cut out, with the light of the room on the glass."""
-    tv = fit("set_tv.png", TOP).convert("RGBA")
-    x, y, w, h = SET_PICTURE
-    k = 4
-    glass = Image.new("L", (w * k, h * k), 0)
-    d = ImageDraw.Draw(glass)
-    d.polygon([(0, 0), (w * k * 0.40, 0), (w * k * 0.17, h * k), (0, h * k)], fill=20)  # a window's reflection
-    d.polygon([(w * k * 0.46, 0), (w * k * 0.53, 0), (w * k * 0.30, h * k), (w * k * 0.23, h * k)], fill=14)
-    fade = Image.linear_gradient("L").resize(glass.size).point(lambda v: 255 - v)
-    glass = ImageChops.multiply(glass, fade).filter(ImageFilter.GaussianBlur(3)).resize((w, h), Image.Resampling.LANCZOS)
-    under = Image.new("RGBA", TOP, (255, 255, 255, 0))
-    sheen = Image.new("RGBA", (w, h), (255, 255, 255, 0))
-    sheen.putalpha(glass)
-    under.paste(sheen, (x, y))
-    edge = Image.new("L", (w * k, h * k), 0)  # the tube is darker towards its edges
-    ImageDraw.Draw(edge).rounded_rectangle((0, 0, w * k - 1, h * k - 1), radius=13 * k, outline=150, width=2 * k)
-    dark = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-    dark.putalpha(edge.filter(ImageFilter.GaussianBlur(2.2 * k)).resize((w, h), Image.Resampling.LANCZOS))
-    under.alpha_composite(dark, (x, y))
-    under.alpha_composite(tv)
-    return under
-
-
-SET_PICTURE = (54, 13, 256, 144)  # where the video's picture goes (as in tv_scene.py and ui/pics.h)
-
-
-def sideboard_shadow(im: Image.Image) -> Image.Image:
-    """The wide set's shadow on the sideboard."""
-    m = Image.new("L", (TOP[0] * 2, TOP[1] * 2), 0)
-    ImageDraw.Draw(m).ellipse((90, 372, 720, 424), fill=190)
-    m = m.filter(ImageFilter.GaussianBlur(13)).resize(TOP, Image.Resampling.LANCZOS)
-    out = im.convert("RGBA")
-    d = Image.new("RGBA", TOP, (14, 6, 2, 0))
-    d.putalpha(m)
-    out.alpha_composite(d)
-    return out.convert("RGB")
+def square(name: str, size: int, inner: int) -> Image.Image:
+    """One of the small things on its own, `inner` pixels large in a square of `size`."""
+    im = Image.open(ART / f"{name}.png").convert("RGBA")
+    im = im.crop(im.getchannel("A").point(lambda v: 255 if v > 8 else 0).getbbox())
+    k = inner / max(im.size)
+    im = im.resize((max(1, round(im.width * k)), max(1, round(im.height * k))), Image.Resampling.LANCZOS)
+    out = Image.new("RGBA", (size, size), (255, 240, 200, 0))
+    out.alpha_composite(im, ((size - im.width) // 2, (size - im.height) // 2))
+    return out
 
 
 def app_pictures() -> None:
     PICS.mkdir(parents=True, exist_ok=True)
-    for old in PICS.glob("*.png"):
-        old.unlink()
     gfx = PICS.parent
-
-    def picture(name: str, im: Image.Image) -> None:
-        im.save(PICS / f"{name}.png")
-        kind = "rgba8" if im.mode == "RGBA" else "rgb8"
-        (gfx / f"pic_{name}.t3s").write_text(f"-f {kind} -z auto\npics/{name}.png\n", encoding="utf-8")
-
-    picture("dark", fit("title_dark.png", TOP).convert("RGB"))
-    picture("lamp", fit("title_fill0.png", TOP).convert("RGB"))
-    on = fit("title_on.png", TOP).convert("RGB")
-    picture("on", on)
-    # Behind the cards: the same room, far out of focus and darker.
-    picture("room", shade(on.filter(ImageFilter.GaussianBlur(9)), 0.72, 0.36, 0.35))
-    picture("set", shade(sideboard_shadow(fit("set_room.png", TOP)), 0.92, 0.42, 0.70))
-    picture("tv", television())
-    picture("wood", fit("wood.png", BOTTOM).convert("RGB"))
+    for old in [*PICS.glob("*.png"), *gfx.glob("pic_*.t3s"), *(ROOT / "client" / "romfs" / "gfx").glob("pic_*.t3x")]:
+        if old.suffix == ".png" or old.stem not in ("pic_bits", "pic_curtain"):
+            old.unlink()
     cloth = Image.open(ART / "curtain.png").convert("RGBA")
     cloth = cloth.crop(cloth.getchannel("A").point(lambda v: 255 if v > 250 else 0).getbbox())
     cut = round(cloth.height * 0.012)
-    picture("curtain", cloth.crop((2, cut, cloth.width - 2, cloth.height - cut)).convert("RGB").resize((240, 480), Image.Resampling.LANCZOS))
-    # Small things for the opening, in one sheet.
+    cloth.crop((2, cut, cloth.width - 2, cloth.height - cut)).convert("RGB").resize((240, 480), Image.Resampling.LANCZOS).save(PICS / "curtain.png")
+    (gfx / "pic_curtain.t3s").write_text("-f rgb8 -z auto\npics/curtain.png\n", encoding="utf-8")
+    # Small things, in one sheet: popcorn, the reels you earn (large and small), padlocks, the name.
     names = []
-    w, h = FILL_BOX[2] - FILL_BOX[0], FILL_BOX[3] - FILL_BOX[1]
-    for i in range(1, 5):
-        Image.open(ART / f"title_fill{i}.png").convert("RGBA").resize((w, h), Image.Resampling.LANCZOS).save(PICS / f"fill{i}.png")
-        names.append(f"fill{i}")
-    for i in range(4):
-        kern = Image.open(ART / f"kernel_{i}.png").convert("RGBA")
-        kern = kern.crop(kern.getchannel("A").point(lambda v: 255 if v > 8 else 0).getbbox())
-        s = 15 / max(kern.size)
-        small = kern.resize((max(1, round(kern.width * s)), max(1, round(kern.height * s))), Image.Resampling.LANCZOS)
-        box = Image.new("RGBA", (18, 18), (255, 240, 200, 0))
-        box.alpha_composite(small, ((18 - small.width) // 2, (18 - small.height) // 2))
-        box.save(PICS / f"kernel{i}.png")
-        names.append(f"kernel{i}")
-    logo = lettering(44, 4)
+
+    def add(name: str, im: Image.Image) -> None:
+        im.save(PICS / f"{name}.png")
+        names.append(name)
+
+    for i in range(5):
+        add(f"kernel{i}", square(f"kernel_{i}", 22, 19))
+    for size, inner, name in ((92, 92, "reel"), (30, 30, "reels")):
+        for i, metal in enumerate(("bronze", "silver", "gold")):
+            im = square(f"reel_{metal}", size, inner)
+            if metal == "gold":  # a little warmer than it came out
+                r, g, b, a = im.split()
+                im = Image.merge("RGBA", (r.point(lambda v: min(255, int(v * 1.08))), g.point(lambda v: int(v * 0.94)), b, a))
+            add(f"{name}{i}", im)
+    add("lock", square("lock", 64, 62))
+    add("locks", square("lock", 24, 23))
+    logo = lettering(39, 4)
     logo = logo.crop(logo.getbbox())
-    logo.resize((round(logo.width / 4), round(logo.height / 4)), Image.Resampling.LANCZOS).save(PICS / "logo.png")
-    names.append("logo")
+    add("logo", logo.resize((round(logo.width / 4), round(logo.height / 4)), Image.Resampling.LANCZOS))
     (gfx / "pic_bits.t3s").write_text("--atlas -f rgba8 -z auto --border transparent\n" + "".join(f"pics/{n}.png\n" for n in names), encoding="utf-8")
 
 
@@ -412,7 +364,7 @@ def main() -> None:
     pc_icon(256).save(web / "icon.png", optimize=True)
     pc_icon(256).save(web / "popcornplay.ico", sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)])
     hero().resize((1440, 540), Image.Resampling.LANCZOS).save(web / "hero.jpg", quality=86, optimize=True)
-    Image.open(ART / "wood.png").convert("RGB").save(web / "wood.jpg", quality=82, optimize=True)
+    Image.open(ROOT / "client" / "romfs" / "rooms" / "movie_night_table.jpg").resize((960, 720), Image.Resampling.LANCZOS).save(web / "wood.jpg", quality=86, optimize=True)
     print("icon, banner, the app's pictures and the PC's -> client/meta, client/gfx, server/popcornplay/web")
 
 

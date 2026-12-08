@@ -8,20 +8,17 @@ typedef enum {
     SFX_SELECT,   // confirm / open
     SFX_BACK,     // back / dismiss
     SFX_TAB,      // tab change
-    SFX_ON,       // switch on
-    SFX_OFF,      // switch off
-    SFX_OPEN,     // a screen or sheet opens
-    SFX_CLOSE,    // ... and closes
     SFX_REFRESH,  // pull to refresh triggered
     SFX_ERROR,    // something failed
     SFX_TOAST,    // a message appears
-    SFX_TICK,     // slider detent
-    SFX_INTRO,    // the name lands on the title screen
-    SFX_POUR,     // popcorn falling into its bucket
+    SFX_INTRO,    // the name lands on the title screen: popcorn
     SFX_LAMP,     // the lamp's switch
     SFX_TV,       // the television's
     SFX_CURTAIN,  // the curtain, closing and opening
-    SFX_COUNT
+    SFX_AWARD,    // an achievement
+    SFX_COUNT,
+    // the same sounds for more things, as in the sister games
+    SFX_ON = SFX_SELECT, SFX_OFF = SFX_SELECT, SFX_OPEN = SFX_SELECT, SFX_CLOSE = SFX_BACK, SFX_TICK = SFX_MOVE
 } Sfx;
 
 // Needs the DSP firmware (sdmc:/3ds/dspfirm.cdc); without it, stays silent.

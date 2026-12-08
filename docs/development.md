@@ -26,7 +26,7 @@ In an emulator, put this in `sdmc/3ds/popcornplay/config.json`:
 {"host": "127.0.0.1", "port": 8797, "token": "demo", "autopilot": true}
 ```
 
-With `autopilot` on, the app presses its own buttons from `autopilot.txt` in the same folder (the format is in `client/source/main.c`). A `SHOT` line sends both screens to the server's `logs/shots`. Emulators don't have the hardware video decoder, the HOME Menu or sleep, so those need a console.
+Add `"open_rooms": true` to see every room without earning it. With `autopilot` on, the app presses its own buttons from `autopilot.txt` in the same folder (the format is in `client/source/main.c`). A `SHOT` line sends both screens to the server's `logs/shots`. Emulators don't have the hardware video decoder, the HOME Menu or sleep, so those need a console.
 
 ## Tests
 
@@ -45,7 +45,13 @@ Thumbnails are resized and laid out for the GPU on the PC, and come several to a
 
 ## Pictures and sounds
 
-`tools/brand/tv_scene.py` models the living room in Blender. The renders are kept in `tools/brand/art`, so a normal build only puts them together (`tools/brand/make_brand.py`). `--render <blender.exe>` makes them again. `tools/import_sounds.py` cuts and levels the recordings in `tools/sfx/recordings`, `tools/make_font.py` the lettering, and `tools/make_atlas.py` draws the icons.
+The rooms are Blender scenes: `rooms_kit.py` has the furniture and snacks, `rooms_places.py` puts the rooms together, and `make_rooms.py --render <blender.exe>` renders and grades them, all in `tools/brand`. Each view is rendered twice, once by the room's own lights and once by the light of its screen. The app draws the first and adds the second, in the colors of the picture on the screen. They're kept as JPEGs in `client/romfs/rooms`.
+
+`tools/brand/make_brand.py` puts the icon, the banner and the small pictures together from the renders in `tools/brand/art`, so a normal build needs no Blender. `tools/import_sounds.py` cuts and levels the recordings in `tools/sfx/recordings`, `tools/make_font.py` the lettering, and `tools/make_atlas.py` draws the icons.
+
+## Secure connections
+
+The app carries two lists of certificate authorities. `tools/make_ca.py` picks the short one, which is tried first because reading the full list takes the 3DS a while. An address it doesn't cover gets the full list.
 
 ## Making a release
 
@@ -66,6 +72,7 @@ This adds a check that refuses commits with an email address, a home network add
 ## Things the hardware taught us
 
 - The HOME Menu uses the backlight service `gsp::Lcd`, which takes very few users at once. An app that keeps it open can leave the HOME Menu waiting. Open it for one call and close it again.
+- Working out a secure connection can take the 3DS seconds, and the HOME Menu waits until the app lets go. So the long sums look up now and then whether HOME was pressed, and stop.
 - `Logo: Homebrew` in the `.rsf` has to stay. Without a logo the HOME Menu refuses to start the app and says the SD card was removed.
 - `ReleaseKernelMinor` has to be 46 or higher. Below that the linear heap sits where the video decoder can't read.
 - The CIA installer wants large blocks, so updates are saved to the SD card first.

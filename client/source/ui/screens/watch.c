@@ -31,7 +31,7 @@
 #include "../draw.h"
 #include "../ambient.h"
 #include "../../core/offline.h"
-#include "../backdrop.h"
+#include "../rooms.h"
 #include "../hints.h"
 #include "../menu.h"
 #include "../pics.h"
@@ -1170,9 +1170,11 @@ static void update(const Input* in, float dt) {
         s_press = -1;
     }
 
+    prof_mark("player screen: buttons and touch");
     seek_tick();
     sponsor_tick(st);
     autoplay_tick(st);
+    prof_mark("player screen: seeking, sponsors, autoplay");
 
     if (player_info()->ready) {
         PlayerStats ps;
@@ -1184,7 +1186,7 @@ static void update(const Input* in, float dt) {
     // starts the moment this one ends.
     if (g_config.playback_plus && g_config.autoplay && N.count > 0 && player_info()->ready &&
         strcmp(s_next_ready_for, player_info()->id) != 0 && player_info()->duration > 0 &&
-        player_position() > player_info()->duration - 30.0f && player_prepare(N.items[0].id, pick_quality()))
+        player_position() > player_info()->duration - 30.0f && player_prepare(N.items[0].id, pick_quality(), ""))
         snprintf(s_next_ready_for, sizeof s_next_ready_for, "%s", player_info()->id);
 
     // Battery saver: at the Dim bottom screen time the bottom screen turns off instead of dimming
@@ -1238,7 +1240,8 @@ static void draw_art_picture(void) {
 }
 
 static void draw_art(PlayerState st) {
-    backdrop_television(draw_art_picture);
+    room_light(s_art.state == THUMB_READY ? s_art.pal : NULL);
+    room_draw_set(draw_art_picture);
     draw_card(14, 173, TOP_W - 28, 43, 10);
     label_draw(&s_art_title, 25, 176, TH_INK);
     bool moving = st == PL_PLAYING && !g_config.reduce_motion;
@@ -1368,7 +1371,7 @@ static void draw_top(void) {
         draw_spinner(mid_x, mid_y, 10, g_time, TH_MEDIA);
     }
     if (st == PL_ERROR) {
-        backdrop_fill(true);
+        room_draw_soft(0, 0, TOP_W, TOP_H, 1, 1);
         draw_card(24, 52, TOP_W - 48, 130, TH_R_CARD);
         draw_circle(TOP_W * 0.5f, 78, 15, TH_INK_WARN);
         draw_icon(ui_ic_alert_idx, TOP_W * 0.5f - 10, 68, 20, 0xFFFFFFFFu);
@@ -1542,8 +1545,8 @@ static void draw_details(float ox) {
 
 static void draw_autoplay_row(float ox) {
     // The table again behind it: the list scrolls underneath.
-    backdrop_part(false, 0, CONTENT_Y - 6, BOT_W, AUTO_H + 8, 1, 1);
-    backdrop_part(false, 0, CONTENT_Y + AUTO_H + 2, BOT_W, 7, 1, 0);
+    room_draw_table(0, CONTENT_Y - 6, BOT_W, AUTO_H + 8, 1, 1);
+    room_draw_table(0, CONTENT_Y + AUTO_H + 2, BOT_W, 7, 1, 0);
     draw_row(8 + ox, CONTENT_Y, DET_W, AUTO_H, 0);
     label_draw(&s_next_head, 20 + ox, CONTENT_Y + (AUTO_H - s_next_head.h) * 0.5f, TH_INK);
     draw_toggle(8 + DET_W - 12 - TOGGLE_W + ox, CONTENT_Y + 7, g_config.autoplay ? 1 : 0);
@@ -1620,7 +1623,7 @@ static void draw_sheet(float shown, int n, float foot, const Label* title, const
 }
 
 static void draw_bottom(void) {
-    backdrop_fill(false);
+    room_draw_table(0, 0, BOT_W, BOT_H, 1, 1);
     draw_spill(0, BOT_H);
     // The tab's content slides in a little from the side it came from.
     float f = fminf(1.0f, fmaxf(0.0f, s_tab_fade.x));
@@ -1634,21 +1637,16 @@ static void draw_bottom(void) {
 
     // The header over the content: Back, and the tabs: cream, the one you're in red.
     if (s_tab != TAB_PLAYING) {  // (nothing scrolls there)
-        backdrop_part(false, 0, 0, BOT_W, CONTENT_Y - 4, 1, 1);
+        room_draw_table(0, 0, BOT_W, CONTENT_Y - 4, 1, 1);
         draw_spill(0, CONTENT_Y - 4);  // the same light again over what scrolls under the header
-        backdrop_part(false, 0, CONTENT_Y - 4, BOT_W, 4, 0.8f, 0);
+        room_draw_table(0, CONTENT_Y - 4, BOT_W, 4, 0.8f, 0);
     }
     back_button(s_press == C_BACK);
     float tw = TABS_W / TAB_N;
     for (int i = 0; i < TAB_N; i++) {
         float near = 1.0f - fminf(fabsf(s_tab_lens.x - i), 1.0f), x = TABS_X + i * tw + 1;
-        draw_button(x, TABS_Y, tw - 2, TABS_H, FACE_CREAM, s_press == C_TAB0 + i, 0);
-        if (near > 0.01f) {
-            draw_set_alpha(old * near);
-            draw_button(x, TABS_Y, tw - 2, TABS_H, FACE_RED, true, 0);
-            draw_set_alpha(old);
-        }
-        label_draw_center(&s_tab_label[i], x + tw * 0.5f - 1, TABS_Y + (TABS_H - 3 - s_tab_label[i].h) * 0.5f + 2 * near, col_mix(TH_INK, 0xFFFFFFFFu, near));
+        float sink = draw_tab(x, TABS_Y, tw - 2, TABS_H, near, s_press == C_TAB0 + i);
+        label_draw_center(&s_tab_label[i], x + tw * 0.5f - 1, TABS_Y + (TABS_H - 3 - s_tab_label[i].h) * 0.5f + sink, col_mix(TH_INK, 0xFFFFFFFFu, near));
     }
     if (s_qsheet) draw_sheet(s_qshow.x, QUALITY_COUNT, 0, &s_qtitle, s_qname, s_qnote, s_qhl.x, quality_position(g_config.quality), NULL);
     if (s_dsheet) draw_sheet(s_dshow.x, DL_N, 20, &s_dtitle, s_dname, s_dnote, s_dhl.x, -2, &s_dspace);
@@ -1688,15 +1686,10 @@ void player_mini_toggle(void) {
     sfx_play(player_state() == PL_PAUSED ? SFX_OFF : SFX_ON);
 }
 
-// The video in a corner of the top screen, where it covers no words (drawing it every frame also keeps the
-// decoder going).
-void player_mini_draw_top(void) {
-    if (!player_mini_active()) return;
-    const Screen* on = app_current_screen();
-    float w = 112, h = 63, x = TOP_W - w - 10, y = 10;
-    if (on == &SCREEN_TITLE) x = 12, y = TOP_H - h - 12;
-    else if (on != &SCREEN_HOME) x = TOP_W - w - 28, y = 204 - h;
-    draw_card(x - 4, y - 4, w + 8, h + 8, 8);
+const char* player_mini_id(void) { return player_mini_active() ? s_item.id : ""; }
+
+// The video where it goes on playing (drawing it every frame also keeps the decoder going).
+void player_mini_picture(float x, float y, float w, float h) {
     draw_rect(x, y, w, h, 0xFF000000u);
     if (audio_mode()) {
         if (s_art.state == THUMB_READY) draw_image(thumb_image(&s_art), x, y, w, h, 1.0f);
@@ -1709,6 +1702,16 @@ void player_mini_draw_top(void) {
     }
     float dur = player_info()->duration;
     if (dur > 0) draw_track(x + 5, y + h - 8, w - 10, 4, player_position() / dur, acc(), false);
+}
+
+// In a corner of the top screen, where it covers no words. On the title screen it's on the room's own screen.
+void player_mini_draw_top(void) {
+    const Screen* on = app_current_screen();
+    if (on == &SCREEN_TITLE || !player_mini_active()) return;
+    float w = 112, h = 63, x = TOP_W - w - 10, y = 10;
+    if (on != &SCREEN_HOME) x = TOP_W - w - 28, y = 204 - h;
+    draw_card(x - 4, y - 4, w + 8, h + 8, 8);
+    player_mini_picture(x, y, w, h);
 }
 
 #define MINI_H 40.0f

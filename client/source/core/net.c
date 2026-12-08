@@ -3,6 +3,7 @@
 #include <3ds.h>
 #include <curl/curl.h>
 #include <malloc.h>
+#include <mbedtls/bignum.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -37,8 +38,22 @@ static volatile bool s_hold;      // the HOME menu is up: no transfers (see net_
 static volatile int s_active;     // transfers under way
 static char s_last_path[40];      // the latest one's path, for the HOME menu log
 
-void net_hold(bool hold) { s_hold = hold; }
+static volatile bool s_closing;   // the app is closing: every transfer stops
+static u64 s_hold_at;             // when it was asked to let go, and after how long it had
+static volatile float s_let_go;
+
+void net_hold(bool hold) {
+    if (hold) {
+        s_hold_at = svcGetSystemTick();
+        s_let_go = s_active ? -1.0f : 0.0f;
+    }
+    s_hold = hold;
+}
 bool net_held(void) { return s_hold; }
+void net_closing(void) { s_closing = true; }
+bool net_leaving(void) { return (s_hold && threadGetCurrent()) || s_closing; }  // never the main thread (NULL)
+int net_active(void) { return s_active; }
+float net_let_go_ms(void) { return s_let_go; }
 
 void net_activity(char* out, size_t cap) {
     snprintf(out, cap, "%d transfer%s, last %s", s_active, s_active == 1 ? "" : "s", s_last_path[0] ? s_last_path : "none");
@@ -49,7 +64,7 @@ static int on_progress(void* user, curl_off_t dltotal, curl_off_t dlnow, curl_of
     (void)dltotal, (void)dlnow, (void)ultotal, (void)ulnow;
     NetCtx* ctx = user;
     NetPiece* p = ctx->piece;
-    if (s_hold || (ctx->stop && *ctx->stop)) {
+    if (s_hold || s_closing || (ctx->stop && *ctx->stop)) {
         if (p) p->held = true;
         return 1;
     }
@@ -72,7 +87,7 @@ static int on_progress(void* user, curl_off_t dltotal, curl_off_t dlnow, curl_of
 // Before a transfer: wait while the HOME menu is up, then set the stop check.
 static void transfer_begin(NetCtx* ctx, const char* what) {
     CURL* c = ctx->curl;
-    while (s_hold && threadGetCurrent() && !(ctx->stop && *ctx->stop)) svcSleepThread(50 * 1000 * 1000);  // never the main thread (NULL)
+    while (s_hold && !s_closing && threadGetCurrent() && !(ctx->stop && *ctx->stop)) svcSleepThread(50 * 1000 * 1000);  // never the main thread (NULL)
     curl_easy_setopt(c, CURLOPT_NOPROGRESS, 0L);
     curl_easy_setopt(c, CURLOPT_XFERINFOFUNCTION, on_progress);
     curl_easy_setopt(c, CURLOPT_XFERINFODATA, ctx);
@@ -82,13 +97,50 @@ static void transfer_begin(NetCtx* ctx, const char* what) {
     __atomic_add_fetch(&s_active, 1, __ATOMIC_SEQ_CST);
 }
 
+static volatile bool s_all_ca;  // see tls_options
+
 static CURLcode transfer_run(CURL* c) {
     CURLcode rc = curl_easy_perform(c);
-    __atomic_sub_fetch(&s_active, 1, __ATOMIC_SEQ_CST);
+    if (rc != CURLE_OK && (s_hold || s_closing)) rc = CURLE_ABORTED_BY_CALLBACK;  // however it came to its end
+    if (__atomic_sub_fetch(&s_active, 1, __ATOMIC_SEQ_CST) == 0 && s_hold && s_let_go < 0) s_let_go = (float)((svcGetSystemTick() - s_hold_at) / CPU_TICKS_PER_MSEC);
+    if (rc == CURLE_PEER_FAILED_VERIFICATION && !s_all_ca) {  // signed by somebody we left out: from now on, all of them
+        log_printf("net: a certificate needs the full list");
+        s_all_ca = true;
+    }
     return rc;
 }
 
-#define CA_BUNDLE "romfs:/cacert.pem"  // Mozilla's roots (curl.se), for https tunnels
+#define CA_MAIN "romfs:/ca_main.pem"  // the authorities the addresses we use are signed by (tools/make_ca.py)
+#define CA_ALL "romfs:/cacert.pem"   // all of Mozilla's (curl.se): three times as much to read for each connection
+
+// Agreeing on a secure connection takes the processor up to a few seconds, and nothing in the libraries can stop it: the
+// HOME menu came up only after that. These two calls do nearly all of the work, a little at a time. The linker sends
+// them here, and when the app should let go they fail, which ends the whole calculation.
+int __real_mbedtls_mpi_mul_mpi(mbedtls_mpi* x, const mbedtls_mpi* a, const mbedtls_mpi* b);
+int __real_mbedtls_mpi_exp_mod(mbedtls_mpi* x, const mbedtls_mpi* a, const mbedtls_mpi* e, const mbedtls_mpi* n, mbedtls_mpi* rr);
+
+int __wrap_mbedtls_mpi_mul_mpi(mbedtls_mpi* x, const mbedtls_mpi* a, const mbedtls_mpi* b) {
+    return net_leaving() ? MBEDTLS_ERR_MPI_ALLOC_FAILED : __real_mbedtls_mpi_mul_mpi(x, a, b);
+}
+
+int __wrap_mbedtls_mpi_exp_mod(mbedtls_mpi* x, const mbedtls_mpi* a, const mbedtls_mpi* e, const mbedtls_mpi* n, mbedtls_mpi* rr) {
+    return net_leaving() ? MBEDTLS_ERR_MPI_ALLOC_FAILED : __real_mbedtls_mpi_exp_mod(x, a, e, n, rr);
+}
+
+// Secure connections are agreed on once and shared: the next one to the same address, from any thread, takes up where
+// the last left off instead of working everything out again.
+static CURLSH* s_share;
+static LightLock s_share_lock[CURL_LOCK_DATA_LAST];
+
+static void share_lock(CURL* c, curl_lock_data d, curl_lock_access a, void* user) {
+    (void)c, (void)a, (void)user;
+    LightLock_Lock(&s_share_lock[d]);
+}
+
+static void share_unlock(CURL* c, curl_lock_data d, void* user) {
+    (void)c, (void)user;
+    LightLock_Unlock(&s_share_lock[d]);
+}
 
 // The console's own random numbers (ssl:C), which the encryption's keys are made from. The service is
 // open only while one is drawn: 1.0.3 kept it open all the time, and the HOME menu came up late or never.
@@ -141,10 +193,20 @@ bool net_global_init(void) {
     }
     s_random = R_SUCCEEDED(rc) && memcmp(a, b, sizeof a) != 0;
     log_printf(s_random ? "net: random numbers from the console" : "net: no random numbers (0x%08lX), so no secure connections", (unsigned long)rc);
-    return curl_global_init(CURL_GLOBAL_DEFAULT) == CURLE_OK;
+    if (curl_global_init(CURL_GLOBAL_DEFAULT) != CURLE_OK) return false;
+    for (int i = 0; i < CURL_LOCK_DATA_LAST; i++) LightLock_Init(&s_share_lock[i]);
+    s_share = curl_share_init();
+    if (s_share) {
+        curl_share_setopt(s_share, CURLSHOPT_LOCKFUNC, share_lock);
+        curl_share_setopt(s_share, CURLSHOPT_UNLOCKFUNC, share_unlock);
+        curl_share_setopt(s_share, CURLSHOPT_SHARE, CURL_LOCK_DATA_SSL_SESSION);
+    }
+    return true;
 }
 
 void net_global_exit(void) {
+    if (s_share) curl_share_cleanup(s_share);  // (does nothing while a stuck thread still uses it)
+    s_share = NULL;
     curl_global_cleanup();
     s_random = false;
     if (s_soc_buf) {
@@ -162,6 +224,7 @@ NetCtx* net_ctx_new(void) {
         free(ctx);
         return NULL;
     }
+    if (s_share) curl_easy_setopt(ctx->curl, CURLOPT_SHARE, s_share);  // (kept through curl_easy_reset)
     return ctx;
 }
 
@@ -214,7 +277,7 @@ static void tls_options(CURL* c, const char* url) {
     // Away from home: the connection crosses the internet and the 3DS works out the encryption, which
     // together can pass the 2.5 s that are plenty on the home Wi-Fi.
     curl_easy_setopt(c, CURLOPT_CONNECTTIMEOUT_MS, 10000L);
-    curl_easy_setopt(c, CURLOPT_CAINFO, CA_BUNDLE);
+    curl_easy_setopt(c, CURLOPT_CAINFO, s_all_ca ? CA_ALL : CA_MAIN);
     curl_easy_setopt(c, CURLOPT_SSL_VERIFYPEER, 1L);
     curl_easy_setopt(c, CURLOPT_SSL_VERIFYHOST, 2L);
 }

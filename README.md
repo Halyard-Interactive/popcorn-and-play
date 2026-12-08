@@ -1,4 +1,4 @@
-<p align="center"><img src="docs/hero.jpg" alt="Popcorn &amp; Play: a retro TV, a lamp and a bucket of popcorn" width="100%"></p>
+<p align="center"><img src="docs/hero.jpg" alt="Popcorn &amp; Play: a television, a lamp and a bucket of popcorn in a dark living room" width="100%"></p>
 
 Popcorn & Play is a YouTube app for the New Nintendo 3DS. A small program on your Windows PC fetches each video and converts it for the 3DS, which decodes it in hardware. You get your own subscriptions, history and Watch Later, at up to 60 frames a second on the top screen.
 
@@ -21,7 +21,7 @@ Updates come from this page. Both the 3DS and the PC look at the latest release 
 
 ## What it does
 
-<img src="docs/browse.webp" alt="Browsing: the highlighted video is shown on a TV" width="300" align="right">
+<img src="docs/save.webp" alt="Saving a video to the SD card, in five qualities" width="300" align="right">
 
 - Shows new videos from your channels, your history, Watch Later and search. Likes, subscriptions and what you watch go back to your YouTube account.
 - Picks a video up where you stopped.
@@ -29,14 +29,25 @@ Updates come from this page. Both the 3DS and the PC look at the latest release 
 - Plays only the sound if you like, at about 60 MB an hour.
 - Skips sponsor reads and other parts people have marked on [SponsorBlock](https://sponsor.ajay.app). It can also ask first, or just show them on the seek bar.
 - Jumps between chapters, plays the next suggestion when a video ends, and picks a soundtrack in your language when there is one.
-- Keeps a video playing in the corner while you look for the next one.
+- Keeps a video playing in the corner while you look for the next one, or on the title screen's television.
+- Gets the video you're on ready before you press Play.
 - Works away from home. Turn it on in the dashboard and leave the PC running. The 3DS switches over by itself on any Wi-Fi.
 - Loads up to a minute ahead, so short Wi-Fi dropouts pass unnoticed. On a slow connection the quality goes down for a while and comes back, without stopping the video.
 - Lights the lower screen with the colors of the video, dims it when you aren't touching anything, or turns it off to save the battery.
 
 <br clear="right">
 
-<p align="center"><img src="docs/screens2.webp" alt="Settings, the details of a video with its chapters, and saving a video to the SD card" width="100%"></p>
+## Rooms and achievements
+
+You watch in a room, and its television shows whatever you're on. The picture's light falls on the walls, the table and the popcorn. Three rooms are open from the start. The other eight open with achievements.
+
+<p align="center"><img src="docs/rooms.webp" alt="Nine of the rooms: Movie Night, City Loft, Movie Palace, Snowed In, Basement '86, Drive-In, Beach House, Corner Diner and Game Night" width="100%"></p>
+
+There are 28 achievements, for things like watching five days in a row, finishing a film, or watching away from home. Two of the rooms open by playing the sister games, [Sizzle & Fizz](https://github.com/ShadowsDistant/sizzle-and-fizz) and [Deeds & Dice](https://github.com/ShadowsDistant/deeds-and-dice), on the same 3DS. The Stats tab adds up how long you've watched, and which video and creator you've watched most. The numbers stay on your own PC and 3DS.
+
+<p align="center"><img src="docs/screens2.webp" alt="What you've watched, the achievements, and Settings" width="100%"></p>
+
+## Quality
 
 | Quality | Frames a second | Made from | Data an hour, at most |
 |---|---|---|---|
@@ -93,6 +104,6 @@ For the 3DS app you need [devkitPro](https://devkitpro.org/wiki/Getting_Started)
 
 ## Credits
 
-[yt-dlp](https://github.com/yt-dlp/yt-dlp) and [ffmpeg](https://ffmpeg.org) do the hard part on the PC. Skipped parts come from [SponsorBlock](https://sponsor.ajay.app). The sounds are public-domain recordings of real things, [listed here](tools/sfx/recordings/SOURCES.md), and the lettering is [Fredoka](https://github.com/hafontia/Fredoka-One) (SIL Open Font License). The living room was modeled in [Blender](https://www.blender.org) for this app.
+[yt-dlp](https://github.com/yt-dlp/yt-dlp) and [ffmpeg](https://ffmpeg.org) do the hard part on the PC. Skipped parts come from [SponsorBlock](https://sponsor.ajay.app). The sounds are public-domain recordings of real things, [listed here](tools/sfx/recordings/SOURCES.md), and the lettering is [Fredoka](https://github.com/hafontia/Fredoka-One) (SIL Open Font License). The rooms were modeled in [Blender](https://www.blender.org) for this app, with materials from [Poly Haven](https://polyhaven.com) (CC0). Pictures are decoded with [stb_image](https://github.com/nothings/stb).
 
 Popcorn & Play is a fan project. It has nothing to do with YouTube, Google or Nintendo. Fetching videos this way is against YouTube's terms of service, so keep it to yourself and don't offer your PC to strangers.

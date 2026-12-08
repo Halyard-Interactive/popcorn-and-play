@@ -51,9 +51,13 @@ static void watch(void* arg) {
     u64 home_since = since;
     bool home_told = false;
     int away_note = 0;  // notes written during this stay in the HOME menu
+    u64 last = since;
     while (!s_quit) {
         svcSleepThread(250LL * 1000 * 1000);
         u64 now = svcGetSystemTick();
+        double gap = (double)(now - last) / SYSCLOCK_ARM11;
+        last = now;
+        if (gap > 0.9 && !s_paused) log_printf("watchdog: the whole app stood still for %.1f s (the system's doing)", gap);
         // Handing over to the HOME menu: a step that doesn't move on is a freeze there.
         int step = s_home_step;
         if (step != home_seen) {

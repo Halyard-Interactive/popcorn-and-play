@@ -536,8 +536,6 @@ const DIMS = [[0, "Never"], [30, "After 30 seconds"], [60, "After 1 minute"], [1
 const LANGS = [["", "Same as the 3DS"], ["orig", "Original soundtrack"], ["en", "English"], ["es", "Spanish"], ["fr", "French"], ["de", "German"],
   ["it", "Italian"], ["pt", "Portuguese"], ["ja", "Japanese"], ["ko", "Korean"], ["zh", "Chinese"], ["ru", "Russian"], ["nl", "Dutch"],
   ["hi", "Hindi"], ["ar", "Arabic"], ["id", "Indonesian"]];
-const THEMES = ["None", "Red Cap", "Forest Hero", "Capture", "Puffball", "Bounty Hunter", "Turf Ink", "Island", "Dot Matrix", "Red Visor",
-  "Starfighter", "Retro Red"];
 // SponsorBlock's categories, in the order of the 3DS's bits, with SponsorBlock's own colours.
 const SB_CATS = [["Sponsor", "#00d400"], ["Self-promotion", "#ffff00"], ["Subscribe reminders", "#cc00ff"], ["Intro", "#00ffff"],
   ["Outro", "#0202ed"], ["Preview / recap", "#008fd6"], ["Non-music in music videos", "#ff9900"], ["Filler tangents", "#7300ff"]];
@@ -603,7 +601,6 @@ function renderDeviceBody() {
     ${SWITCHES.map(([k, name, note]) => row(name, note, `<label class="switch"><input type="checkbox" data-set="${k}" ${(v[k] ?? (k === "autoplay" || k === "playback_plus" || k === "ambient")) ? "checked" : ""}><span></span></label>`)).join("")}
     ${row("Volume", "Sound effects", `<input type="range" min="0" max="100" step="5" data-set="sound_volume" value="${v.sound_volume ?? 75}">`)}
     ${row("Accent colour", "This page uses it too", `<span class="swatches">${ACCENTS.map(([n, c], i) => `<button title="${n}" data-accent="${i}" class="${(v.accent ?? 0) === i ? "sel" : ""}" style="background:${c}"></button>`).join("")}</span>`)}
-    ${row("Theme", "", dropdown("theme", THEMES.map((n, i) => [i, n]), v.theme ?? 0))}
     ${row(`<span class="muted">Remove this 3DS from the server. It would need pairing again.</span>`, "", `<button class="danger" data-dev="${D.id}">Remove</button>`)}`);
   const s = $("shelf");
   if (s) { s.style.scrollBehavior = "auto"; s.scrollLeft = keep; s.style.scrollBehavior = ""; shelfArrows(); }

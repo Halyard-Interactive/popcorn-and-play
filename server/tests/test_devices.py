@@ -67,8 +67,8 @@ def test_device_stats_and_remote_settings(paired):
 
 def test_settings_are_cleaned():
     assert devices.clean({"quality": True, "skip_short": 1, "skip_long": 999, "hide_shorts": 1,
-                          "audio_lang": "pt-BR; drop", "theme": 3.7, "dim_secs": -5}) == {
-        "skip_short": 5, "skip_long": 120, "audio_lang": "pt-brdrop"[:12], "theme": 3, "dim_secs": 0}  # fmt: skip
+                          "audio_lang": "pt-BR; drop", "accent": 3.7, "dim_secs": -5}) == {
+        "skip_short": 5, "skip_long": 120, "audio_lang": "pt-brdrop"[:12], "accent": 3, "dim_secs": 0}  # fmt: skip
     assert devices.clean({"quality": 5, "dim_secs": 120}) == {"quality": 5, "dim_secs": 120}  # Audio only, 2 minutes
 
 
@@ -246,3 +246,45 @@ def test_signed_in_playback_can_be_switched_off(client, monkeypatch):
     monkeypatch.setattr(ytinfo, "_extract_signed_in", lambda vid, tok: pytest.fail("used the account"))
     with pytest.raises(ytinfo.YtError, match="Try again in"):
         asyncio.run(ytinfo.info("xxxxxxxxxxx"))
+
+
+def formats(expire: int) -> list[dict]:
+    return [{"url": f"https://x/videoplayback?expire={expire}&a=1", "protocol": "https", "vcodec": "avc1", "acodec": "none", "height": 720},
+            {"url": f"https://x/videoplayback?expire={expire}&b=1", "protocol": "https", "vcodec": "none", "acodec": "opus"}]  # fmt: skip
+
+
+def test_a_lookup_is_kept_as_long_as_its_addresses_are_good():
+    now = time.time()
+    assert ytinfo._good(now - 4 * 3600, {"formats": formats(int(now) + 2 * 3600)})
+    assert not ytinfo._good(now, {"formats": formats(int(now) + 600)})
+    assert ytinfo._good(now - 1800, {"formats": [{"url": "https://x/no-date"}]})
+    assert not ytinfo._good(now - 2 * 3600, {"formats": []})
+
+
+class FakeYdl:
+    def __init__(self, answer):
+        self.answer, self.calls = answer, 0
+
+    def extract_info(self, url, download):
+        self.calls += 1
+        if isinstance(self.answer, Exception):
+            raise self.answer
+        return self.answer
+
+    def sanitize_info(self, d):
+        return d
+
+
+def test_the_quick_lookup_first_and_the_full_one_when_it_fails(monkeypatch):
+    full = FakeYdl({"id": "full", "formats": formats(2_000_000_000)})
+    quick = FakeYdl({"id": "quick", "formats": formats(2_000_000_000)})
+    monkeypatch.setattr(ytinfo, "_ydl", lambda kind: quick if kind == "quick" else full)
+    monkeypatch.setattr(ytinfo, "_quick_off_until", 0.0)
+    monkeypatch.setattr(ytinfo, "_quick_misses", 0)
+    assert ytinfo._extract("aaaaaaaaaaa")["id"] == "quick" and full.calls == 0
+    quick.answer = {"id": "quick", "formats": formats(2_000_000_000)[:1]}  # no sound
+    assert ytinfo._extract("aaaaaaaaaaa")["id"] == "full"
+    quick.answer = RuntimeError("changed")
+    for _ in range(4):
+        assert ytinfo._extract("aaaaaaaaaaa")["id"] == "full"
+    assert quick.calls == 4  # after three misses in a row it's left alone

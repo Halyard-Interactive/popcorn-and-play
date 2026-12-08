@@ -252,7 +252,13 @@ static void update_thread(void* unused) {
     HttpResp r;
     if (net) net_ctx_stop_flag(net, &s_quit);
     set_state(UPD_CHECKING, NULL);
-    if (!net || !net_get_public(net, LATEST, &r, 30000)) {
+    bool ok = net && net_get_public(net, LATEST, &r, 30000);
+    for (int i = 0; net && !ok && i < 8 && net_stopped(&r) && !s_quit; i++) {  // the HOME menu came up: again after it
+        http_resp_free(&r);
+        while (net_held() && !s_quit) pause_ms(100);
+        ok = net_get_public(net, LATEST, &r, 30000);
+    }
+    if (!ok) {
         log_printf("update: no answer from GitHub (HTTP %ld curl %d)", net ? r.status : 0, net ? r.curl_code : 0);
         set_state(UPD_FAILED, "Couldn't reach GitHub");
         s_unfinished = true;
@@ -324,8 +330,8 @@ void update_check(void) {
     s_busy = true;
     s32 prio = 0x30;
     svcGetThreadPriority(&prio, CUR_THREAD_HANDLE);
-    // Lowest priority, on core 1 when allowed: never competes with drawing.
-    s_thread = threadCreate(update_thread, NULL, 32 * 1024, prio + 4, 1, false);
+    // Lowest priority, and not on core 1: that's the system's, and the HOME menu needs all of it.
+    s_thread = threadCreate(update_thread, NULL, 32 * 1024, prio + 4, 2, false);
     if (!s_thread) s_thread = threadCreate(update_thread, NULL, 32 * 1024, prio + 4, -2, false);
     if (!s_thread) s_busy = false;
 }

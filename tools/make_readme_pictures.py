@@ -82,6 +82,19 @@ def row(shots: list[Path], captions: list[str], out: Path) -> None:
     print(out.name, f"{out.stat().st_size // 1024} KB")
 
 
+def rooms(shots: list[Path], out: Path) -> None:
+    """The top screen in nine of the rooms, three to a row."""
+    w, h, gap = 600, 324, 18
+    img = Image.new("RGBA", (3 * w + 2 * gap, 3 * h + 2 * gap), (0, 0, 0, 0))
+    m = Image.new("L", (w, h), 0)
+    ImageDraw.Draw(m).rounded_rectangle((0, 0, w - 1, h - 1), radius=20, fill=255)
+    for k, s in enumerate(shots):
+        pic = Image.open(s).convert("RGB").crop((0, 0, 400, 216)).resize((w, h), Image.Resampling.LANCZOS)  # without the buttons' line
+        img.paste(pic, (k % 3 * (w + gap), k // 3 * (h + gap)), m)
+    img.save(out, quality=88, method=6)
+    print(out.name, f"{out.stat().st_size // 1024} KB")
+
+
 def install_code() -> None:
     import qrcode
 
@@ -95,9 +108,10 @@ def main() -> None:
     s = Path(sys.argv[1])
     brand.hero().save(DOCS / "hero.jpg", quality=90, optimize=True)
     row([s / "title.png", s / "browse.png", s / "playing.png"], ["The title screen", "New from your channels", "Listening"], DOCS / "screens.webp")
-    row([s / "details.png", s / "save.png", s / "settings.png"], ["Chapters and details", "Saving for later", "Settings"], DOCS / "screens2.webp")
-    c = console(s / "search.png")
-    c.resize((c.width * 2 // 3, c.height * 2 // 3), Image.Resampling.LANCZOS).save(DOCS / "browse.webp", quality=90, method=6)
+    row([s / "stats.png", s / "awards.png", s / "settings.png"], ["What you've watched", "Achievements", "Settings"], DOCS / "screens2.webp")
+    rooms([s / f"room_{n}.png" for n in ("movie_night", "loft", "palace", "snowed_in", "basement", "drive_in", "beach", "diner", "game_night")], DOCS / "rooms.webp")
+    c = console(s / "save.png")
+    c.resize((c.width * 2 // 3, c.height * 2 // 3), Image.Resampling.LANCZOS).save(DOCS / "save.webp", quality=90, method=6)
     install_code()
 
 

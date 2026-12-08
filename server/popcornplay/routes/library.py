@@ -6,7 +6,7 @@ import time
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
-from .. import library, ytinfo
+from .. import library, stats, ytinfo
 from ..account import AccountError, account
 from ..feeds import feed_cache
 from ..pairing import require_device
@@ -59,6 +59,12 @@ async def _best_effort(coro) -> None:
         await coro
     except Exception as e:  # noqa: BLE001 - the app's own list already changed
         print(f"[account] change not sent to YouTube: {e}", flush=True)
+
+
+@router.get("/stats")
+async def watch_stats() -> dict:
+    """What has been watched, in numbers (see stats.py)."""
+    return stats.summary()
 
 
 @router.get("/history")

@@ -14,7 +14,8 @@
 #include "core/prof.h"
 #include "core/watchdog.h"
 #include "ui/ambient.h"
-#include "ui/backdrop.h"
+#include "core/record.h"
+#include "ui/rooms.h"
 #include "core/net.h"
 #include "core/selfreport.h"
 #include "core/sfx.h"
@@ -235,9 +236,6 @@ int main(int argc, char** argv) {
 
     config_folder_init();
     draw_init();
-    pics_load_next();  // the dark room and the table: the first picture; the rest come in behind it (title.c)
-    pics_load_next();
-    if (!backdrop_init()) log_printf("backdrop: no texture for theme backgrounds");
     if (!ambient_init()) log_printf("ambient: no texture for Ambient mode");
     if (!text_init()) log_printf("some fonts failed to load");
     tex_init();
@@ -245,7 +243,6 @@ int main(int argc, char** argv) {
     crumbs_init();
     watchdog_start();
     accent_set(g_config.accent);
-    theme_set(g_config.theme);
     sfx_init();
     net_set_server(g_config.host, g_config.port, g_config.token);
     net_set_remote(g_config.remote);
@@ -263,6 +260,11 @@ int main(int argc, char** argv) {
     workers_start();
     g_hw_video = report.new3ds && R_SUCCEEDED(report.mvd_init) && report.mvd_init != 1 && report.mvd_init != 2;
     if (!player_init()) log_printf("player: could not start");
+    record_init();
+    {
+        int room = room_find(g_config.room);
+        rooms_init(record_room_open(room) ? room : 0);
+    }
     update_init();
     offline_init();  // downloads: scans the card, then copies what the PC has ready
     app_init();
@@ -314,20 +316,17 @@ int main(int argc, char** argv) {
         prof_mark("waiting for the GPU");
         C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
         prof_mark("frame begun");
-        if (g_config.gallery) theme_set(1 + (int)(g_time / 2.5f) % (THEME_COUNT - 1));  // dev: every theme in turn
-        backdrop_render();
-        prof_mark("theme background");
-        if (!g_config.gallery) app_prerender();
+        rooms_frame(dt);
+        prof_mark("the room");
+        app_prerender();
         prof_mark("ambient light");
         u64 t2 = svcGetSystemTick();
         C2D_TargetClear(top, TH_BG);
         C2D_SceneBegin(top);
-        if (g_config.gallery) backdrop_fill(true);
-        else app_draw_top();
+        app_draw_top();
         C2D_TargetClear(bottom, TH_BG);
         C2D_SceneBegin(bottom);
-        if (g_config.gallery) backdrop_fill(false);
-        else app_draw_bottom();
+        app_draw_bottom();
         prof_mark("frame drawn");
         C3D_FrameEnd(0);
         prof_mark("frame ended");
@@ -349,6 +348,7 @@ int main(int argc, char** argv) {
     }
 
     log_printf(update_restart_requested() ? "restarting into the update" : "exiting");
+    net_closing();
     watchdog_stop();
     crumbs_clean_exit();
     app_exit();
@@ -359,7 +359,7 @@ int main(int argc, char** argv) {
     workers_stop();
     text_exit();
     ambient_exit();
-    backdrop_exit();
+    rooms_exit();
     draw_exit();
     if (s_link_sock >= 0) close(s_link_sock);
     net_global_exit();

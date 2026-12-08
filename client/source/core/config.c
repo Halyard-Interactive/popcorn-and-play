@@ -121,7 +121,7 @@ void config_load(void) {
     if (cJSON_IsBool(v = cJSON_GetObjectItemCaseSensitive(root, "stats_nerds"))) g_config.stats_nerds = cJSON_IsTrue(v);
     if (cJSON_IsBool(v = cJSON_GetObjectItemCaseSensitive(root, "battery_saver"))) g_config.battery_saver = cJSON_IsTrue(v);
     if (cJSON_IsBool(v = cJSON_GetObjectItemCaseSensitive(root, "reduce_motion"))) g_config.reduce_motion = cJSON_IsTrue(v);
-    if (cJSON_IsNumber(v = cJSON_GetObjectItemCaseSensitive(root, "theme")) && v->valueint >= 0) g_config.theme = v->valueint;
+    copy_json_str(g_config.room, sizeof g_config.room, root, "room");
     copy_json_str(g_config.audio_lang, sizeof g_config.audio_lang, root, "audio_lang");
     if (cJSON_IsNumber(v = cJSON_GetObjectItemCaseSensitive(root, "skip_short")))
         g_config.skip_short = clamp_choice(v->valueint, SHORT_SKIPS, 3, 10);
@@ -141,10 +141,10 @@ void config_load(void) {
         g_config.dim_secs = clamp_choice(v->valueint, DIM_SECS, DIM_CHOICES, 60);
     g_config.autopilot = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(root, "autopilot"));
     g_config.monkey = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(root, "monkey"));
-    g_config.gallery = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(root, "gallery"));
+    g_config.open_rooms = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(root, "open_rooms"));
     cJSON_Delete(root);
-    if (s_from_softtube) {  // its highlight and background were picked for another look: start with this one's
-        g_config.accent = g_config.theme = 0;
+    if (s_from_softtube) {  // its highlight was picked for another look: start with this one's
+        g_config.accent = 0;
         config_save();
     }
 }
@@ -167,7 +167,7 @@ static char* serialize(void) {
     cJSON_AddBoolToObject(root, "stats_nerds", g_config.stats_nerds);
     cJSON_AddBoolToObject(root, "battery_saver", g_config.battery_saver);
     cJSON_AddBoolToObject(root, "reduce_motion", g_config.reduce_motion);
-    cJSON_AddNumberToObject(root, "theme", g_config.theme);
+    cJSON_AddStringToObject(root, "room", g_config.room);
     cJSON_AddStringToObject(root, "audio_lang", g_config.audio_lang);
     cJSON_AddNumberToObject(root, "skip_short", g_config.skip_short);
     cJSON_AddNumberToObject(root, "skip_long", g_config.skip_long);
@@ -182,6 +182,7 @@ static char* serialize(void) {
     cJSON_AddBoolToObject(root, "start_lists", g_config.start_lists);
     if (g_config.autopilot) cJSON_AddBoolToObject(root, "autopilot", true);  // keep dev runs scripted
     if (g_config.monkey) cJSON_AddBoolToObject(root, "monkey", true);
+    if (g_config.open_rooms) cJSON_AddBoolToObject(root, "open_rooms", true);
     char* text = cJSON_Print(root);
     cJSON_Delete(root);
     return text;
@@ -267,12 +268,12 @@ const char* config_audio_lang(void) {
 
 int config_settings_json(char* out, int cap) {
     return snprintf(out, (size_t)cap,
-                    "\"quality\":%d,\"audio_lang\":\"%s\",\"accent\":%d,\"theme\":%d,\"sound_on\":%s,"
+                    "\"quality\":%d,\"audio_lang\":\"%s\",\"accent\":%d,\"room\":\"%s\",\"sound_on\":%s,"
                     "\"sound_volume\":%d,\"hide_shorts\":%s,\"auto_update\":%s,\"battery_saver\":%s,"
                     "\"reduce_motion\":%s,\"skip_short\":%d,\"skip_long\":%d,\"skip_sponsors\":%s,"
                     "\"show_stats\":%s,\"console_lang\":\"%s\",\"sb_mode\":%d,\"sb_cats\":%d,\"autoplay\":%s,\"dim_secs\":%d,"
                     "\"playback_plus\":%s,\"ambient\":%s,\"start_lists\":%s",
-                    g_config.quality, g_config.audio_lang, g_config.accent, g_config.theme,
+                    g_config.quality, g_config.audio_lang, g_config.accent, g_config.room,
                     g_config.sound_on ? "true" : "false", g_config.sound_volume, g_config.hide_shorts ? "true" : "false",
                     g_config.auto_update ? "true" : "false", g_config.battery_saver ? "true" : "false",
                     g_config.reduce_motion ? "true" : "false", g_config.skip_short, g_config.skip_long,
@@ -299,7 +300,6 @@ bool config_apply_changes(const cJSON* c) {
     bool any = false;
     any |= set_int(&g_config.quality, c, "quality", 0, QUALITY_COUNT - 1);
     any |= set_int(&g_config.accent, c, "accent", 0, 31);
-    any |= set_int(&g_config.theme, c, "theme", 0, 31);
     any |= set_int(&g_config.sound_volume, c, "sound_volume", 0, 100);
     any |= set_bool(&g_config.sound_on, c, "sound_on");
     any |= set_bool(&g_config.hide_shorts, c, "hide_shorts");

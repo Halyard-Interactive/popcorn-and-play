@@ -1,13 +1,11 @@
 // Popcorn & Play's look, shared with its sister apps (Deeds & Dice, Sizzle & Fizz): cream cards and
-// glossy buttons on a walnut table, the living room behind them on the top screen, one rounded
+// glossy buttons on a table, the room you picked (ui/rooms.h) behind them on the top screen, one rounded
 // typeface (Fredoka). Red is the main thing to press, green the other good ones, cream the rest.
 // Whatever you're on turns gold all over (or the colour picked in Settings): never an outline.
 //
 // Colours are packed like C2D_Color32(r, g, b, a): 0xAABBGGRR.
 #pragma once
 #include <stdint.h>
-
-extern uint32_t g_th_bg, g_th_bg_raised;  // ui/accent.c: a theme's own background
 
 // Words and symbols on cream.
 #define TH_INK 0xFF18243Au
@@ -49,9 +47,7 @@ extern uint32_t g_th_bg, g_th_bg_raised;  // ui/accent.c: a theme's own backgrou
 #define TH_GROOVE_CREAM 0xFFB8CAD8u // ...on cream
 #define TH_SCRIM 0xB00A101Au        // darkens what a sheet covers
 
-#define TH_BG_DEFAULT 0xFF0A1016u
-#define TH_BG_RAISED_DEFAULT 0xFF161E28u
-#define TH_BG (g_th_bg)
+#define TH_BG 0xFF0A1016u
 
 // Sizes: one system on every screen.
 #define TH_M 8.0f          // margin round and between things

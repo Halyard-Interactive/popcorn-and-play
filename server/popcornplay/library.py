@@ -38,7 +38,7 @@ def _item(row) -> dict:
 # ---- history -------------------------------------------------------------------------------------
 
 
-def record_play(details: dict, device: int = 0) -> int:
+def record_play(details: dict, device: int = 0, quality: str = "", away: bool = False) -> int:
     """Note a play in the history (and in the device's own list); returns the play's id."""
     now = int(time.time())
     with db.connect() as con:
@@ -48,8 +48,8 @@ def record_play(details: dict, device: int = 0) -> int:
             "ON CONFLICT(video_id) DO UPDATE SET watched_at=excluded.watched_at, plays=history.plays+1, synced=0",
             (details["id"], details.get("duration") or 0, now),
         )
-        cur = con.execute("INSERT INTO plays(device, video_id, started_at) VALUES(?, ?, ?)",
-                          (device, details["id"], now))  # fmt: skip
+        cur = con.execute("INSERT INTO plays(device, video_id, started_at, quality, away) VALUES(?, ?, ?, ?, ?)",
+                          (device, details["id"], now, quality, int(away)))  # fmt: skip
         return int(cur.lastrowid or 0)
 
 

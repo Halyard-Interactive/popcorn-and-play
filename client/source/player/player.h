@@ -82,7 +82,11 @@ bool player_open_offline(const char* dir, const char* video_id, const char* titl
 // Playback+: get this video ready before Play (the server's answer and its first segment, kept in
 // memory), so player_open starts at once. False when it can't now (Playback+ off, or a video
 // still loading): warm the server up instead.
-bool player_prepare(const char* video_id, const char* quality);
+// `next`: the video after it in the list (or ""); the PC looks that one up already.
+bool player_prepare(const char* video_id, const char* quality, const char* next);
+// How fast the connection was, kbps: at home, and away (0: not known).
+void player_speeds(float out[2]);
+void player_set_speeds(const float in[2]);
 // The video is short of what it needs from the connection: other things can wait.
 bool player_hungry(void);
 // Change quality mid-video: the last picture stays on screen, playback goes on from the same moment.

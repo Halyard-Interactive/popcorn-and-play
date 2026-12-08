@@ -12,11 +12,12 @@
 #include "core/log.h"
 #include "core/net.h"
 #include "core/prof.h"
+#include "core/record.h"
 #include "core/offline.h"
 #include "core/sfx.h"
 #include "core/watchdog.h"
 #include "ui/ambient.h"
-#include "ui/backdrop.h"
+#include "ui/rooms.h"
 #include "core/shot.h"
 #include "core/stats.h"
 #include "core/update.h"
@@ -27,6 +28,7 @@
 #include "ui/draw.h"
 #include "ui/hints.h"
 #include "ui/pics.h"
+#include "pic_bits.h"
 #include "ui/screens/screens.h"
 #include "ui/tex.h"
 #include "ui/text.h"
@@ -177,10 +179,73 @@ static void toast_draw(void) {
     draw_set_alpha(old);
 }
 
+// ---- an achievement ------------------------------------------------------------
+// A card comes down over the bottom screen with the reel, its name and the room it opens. One at a time, and
+// never during a video: they wait until you're back in the menus.
+
+static struct {
+    int award;
+    float t;  // since it came, < 0: none
+    Label name, what;
+    C2D_TextBuf buf;
+} s_earned = {.t = -1};
+#define EARNED_FOR 4.2f
+
+static void earned_update(const Input* in, float dt) {
+    if (s_earned.t >= 0) {
+        s_earned.t += dt;
+        if (in->touch_began && in->ty < 76 && s_earned.t < EARNED_FOR - 0.3f) s_earned.t = EARNED_FOR - 0.3f;
+        if (s_earned.t > EARNED_FOR) s_earned.t = -1;
+        return;
+    }
+    if (s_screen == &SCREEN_PLAYER || s_curtain.on || g_time < 4.0f || (s_screen == &SCREEN_TITLE && !title_ready())) return;
+    int i = record_take_new();
+    if (i < 0) return;
+    if (record_waiting() >= 2) {  // a whole lot at once (the first time, or after a long while): one card for all
+        int n = 1;
+        for (int k; (k = record_take_new()) >= 0; n++)
+            if (AWARDS[k].metal > AWARDS[i].metal) i = k;
+        s_earned.award = i;
+        s_earned.t = 0;
+        if (!s_earned.buf) s_earned.buf = C2D_TextBufNew(160);
+        C2D_TextBufClear(s_earned.buf);
+        char t[64];
+        snprintf(t, sizeof t, "%d achievements earned!", n);
+        label_make(&s_earned.name, s_earned.buf, F_TITLE, t, 220, 1);
+        label_make(&s_earned.what, s_earned.buf, F_META, "See them on the title screen", 222, 1);
+        sfx_play(SFX_AWARD);
+        return;
+    }
+    s_earned.award = i;
+    s_earned.t = 0;
+    if (!s_earned.buf) s_earned.buf = C2D_TextBufNew(160);
+    C2D_TextBufClear(s_earned.buf);
+    char t[96];
+    label_make(&s_earned.name, s_earned.buf, F_TITLE, AWARDS[i].name, 220, 1);
+    if (AWARDS[i].room) snprintf(t, sizeof t, "Earned! It opens %s", ROOMS[room_find(AWARDS[i].room)].name);
+    else snprintf(t, sizeof t, "Earned! %s", AWARDS[i].goal);
+    label_make(&s_earned.what, s_earned.buf, F_META, t, 222, 1);
+    sfx_play(SFX_AWARD);
+}
+
+static void earned_draw(void) {
+    if (s_earned.t < 0 || !pic_ready(PIC_BITS)) return;
+    float k = fminf(1.0f, s_earned.t / 0.35f), out = fmaxf(0.0f, (s_earned.t - (EARNED_FOR - 0.3f)) / 0.3f);
+    k = 1 - (1 - k) * (1 - k) * (1 - k);
+    float y = -72 + 80 * k - 80 * out * out;
+    draw_card(8, y, BOT_W - 16, 60, TH_R_CARD);
+    C2D_Image img = pic_image(PIC_BITS, pic_bits_reel0_idx + AWARDS[s_earned.award].metal);
+    float turn = g_config.reduce_motion ? 0 : (1 - k) * 6.0f;  // it rolls in
+    C2D_DrawImageAtRotated(img, 40, y + 30, 0.5f, turn, NULL, 0.5f, 0.5f);
+    label_draw(&s_earned.name, 72, y + 9, TH_INK);
+    label_draw(&s_earned.what, 72, y + 33, TH_INK_VALUE);
+}
+
 // ---- server status, stats, self-report ---------------------------------------
 
 typedef struct {
     bool ok;
+    bool stopped;       // the HOME menu came up in the middle: it says nothing about the PC
     bool via_remote;    // the address that answered
     char remote[136];   // the server's internet address, as it reports it
     char beacon[200];   // where it writes that address
@@ -266,6 +331,7 @@ static void health_run(void* arg, NetCtx* net) {
         }
         cJSON_Delete(root);
     } else {
+        j->stopped = net_stopped(&r);
         snprintf(j->info.error, sizeof j->info.error, "%s", net_error_text(&r));
     }
     http_resp_free(&r);
@@ -328,6 +394,12 @@ static void free_done(void* arg) { free(arg); }
 static void health_done(void* arg) {
     HealthJob* j = arg;
     bool was_online = g_server.online;
+    if (j->stopped) {
+        s_health_busy = false;
+        s_next_health = g_time;
+        free(j);
+        return;
+    }
     if (j->ok) {
         bool switched = j->via_remote != net_using_remote();
         net_use_remote(j->via_remote);
@@ -480,6 +552,9 @@ static void apt_hook(APT_HookType hook, void* param) {
             if (hook == APTHOOK_ONSUSPEND && !keyboard) {
                 net_hold(true);
                 s_home_left = osGetTime();
+                // They leave the socket service within a few milliseconds (core/sockets.c), so it's free for the HOME menu.
+                u64 t0 = svcGetSystemTick();
+                while (net_active() > 0 && (svcGetSystemTick() - t0) / CPU_TICKS_PER_MSEC < 200) svcSleepThread(2 * 1000 * 1000);
             }
             // Only flags and system calls from here on: the system may already have frozen our other
             // threads (one could be holding a lock), so nothing waits on them but a short look at
@@ -502,13 +577,13 @@ static void apt_hook(APT_HookType hook, void* param) {
             watchdog_home(HOME_NONE, hook == APTHOOK_ONWAKEUP ? "awake again" : "back in the app");
             net_hold(false);
             if (s_home_left) s_home_back = osGetTime();
-            backdrop_invalidate();
             ambient_reset();
             player_screen_resume();
             watchdog_pause(false);
             break;
         case APTHOOK_ONEXIT:
-            net_hold(false);  // closed from the HOME menu: let the threads finish
+            net_closing();  // closed from the HOME menu: the threads finish at once
+            net_hold(false);
             break;
         default: break;
     }
@@ -572,13 +647,15 @@ void app_update(const Input* in, float dt) {
         s_prev = NULL;
     }
     if (g_time >= s_next_health) app_check_server();
+    prof_mark("asking for the PC");
     if (s_home_back) {
-        log_printf("home: went to the HOME menu and came back after %.1f s", (double)(s_home_back - s_home_left) / 1000.0);
+        log_printf("home: went to the HOME menu and came back after %.1f s; transfers stopped after %.0f ms", (double)(s_home_back - s_home_left) / 1000.0, (double)net_let_go_ms());
         s_home_left = s_home_back = 0;
     }
     stats_tick();
+    prof_mark("stats");
     devsync_tick(g_server.online, s_screen == &SCREEN_HOME && player_state() == PL_IDLE);
-    prof_mark("stats and sync");
+    prof_mark("settings sync");
     if (s_screen != &SCREEN_PLAYER) player_mini_tick();
     prof_mark("playing on (mini)");
     update_tick(g_time);
@@ -592,6 +669,8 @@ void app_update(const Input* in, float dt) {
     }
     if (aptCheckHomePressRejected()) app_toast("Installing the new version. HOME works again in a moment", ui_ic_refresh_idx, acc_fill());
     toast_update(dt);
+    record_tick();
+    earned_update(in, dt);
     prof_mark("updates and toasts");
     if (s_screen && s_screen->update) s_screen->update(in, dt);
     prof_mark("screen");
@@ -635,6 +714,7 @@ void app_draw_top(void) {
 void app_draw_bottom(void) {
     draw_both(false);
     curtain_draw(false);
+    earned_draw();
     toast_draw();
 }
 

@@ -160,7 +160,9 @@ void draw_shadow(float x, float y, float w, float h, float spread, u32 c) {
     float lim = fminf(w, h) / 64.0f;
     if (s > lim) s = lim;
     if (s <= 0.05f) return;
-    float m = 16.0f * s, q = 48.0f * s;
+    float m = snap(16.0f * s), q = snap(48.0f * s);  // whole pixels: no seams between the pieces
+    if (2 * q > w + 2 * m) q = floorf((w + 2 * m) * 0.5f);
+    if (2 * q > h + 2 * m) q = floorf((h + 2 * m) * 0.5f);
     float x0 = x - m, y0 = y - m, x1 = x + w + m, y1 = y + h + m;
     sprite_quad(ATLAS_SHADOW[0], x0, y0, q, q, c, c);
     sprite_quad(ATLAS_SHADOW[1], x1 - q, y0, q, q, c, c);
@@ -180,12 +182,33 @@ void draw_shadow(float x, float y, float w, float h, float spread, u32 c) {
 
 static u32 darker(u32 c, float k) { return col_mix(0xFF000000u, c | 0xFF000000u, k); }
 
-// A face: gradient, a sheen over its upper part, a hairline edge.
-static void face_fill(float x, float y, float w, float h, float r, u32 top, u32 bottom, u32 edge, float sheen) {
+// The light on the upper half of something round-cornered: it starts at the top edge, follows its corners
+// and is gone by the middle, so it has no edge of its own.
+static void sheen_fill(float x, float y, float w, float h, float r, u32 c) {
+    SNAP_RECT(x, y, w, h);
+    int ri = radius_px(r, w, h);
+    float half = floorf(h * 0.5f), rr = (float)ri;
+    u32 none = c & 0x00FFFFFFu;
+    if (ri < ATLAS_MIN_RADIUS || half < rr) {  // as round as it is high: the corners are all of the upper half
+        if (ri < ATLAS_MIN_RADIUS) {
+            draw_rect_vgrad(x, y, w, half, c, none);
+            return;
+        }
+        half = rr;
+    }
+    const unsigned short* d = ATLAS_DISC[ri - ATLAS_MIN_RADIUS];
+    u32 at_r = col_mix(c, none, rr / half);
+    sprite_quad(d[0], x, y, rr, rr, c, at_r);
+    sprite_quad(d[1], x + w - rr, y, rr, rr, c, at_r);
+    draw_rect_vgrad(x + rr, y, w - 2 * rr, rr, c, at_r);
+    draw_rect_vgrad(x, y + rr, w, half - rr, at_r, none);
+}
+
+// A face: gradient, the light on its upper half, a hairline edge that's brighter at the top.
+static void face_fill(float x, float y, float w, float h, float r, u32 top, u32 bottom, u32 edge, u32 edge_low, float sheen) {
     draw_rrect_vgrad(x, y, w, h, r, top, bottom);
-    if (sheen > 0.0f)
-        draw_rrect_vgrad(x + 2, y + 1, w - 4, h * 0.46f, r > 4 ? r - 2 : r, col_fade(0x60FFFFFFu, sheen), 0x08FFFFFFu);
-    draw_rring(x, y, w, h, r, edge, edge);
+    if (sheen > 0.0f) sheen_fill(x, y, w, h, r, col_fade(0x58FFFFFFu, sheen));
+    draw_rring(x, y, w, h, r, edge, edge_low);
 }
 
 void draw_card(float x, float y, float w, float h, float r) {
@@ -194,40 +217,54 @@ void draw_card(float x, float y, float w, float h, float r) {
     draw_rring(x, y, w, h, r, 0xFFFFFFFFu, TH_CREAM_EDGE);
 }
 
-static void face_colours(Face face, u32* top, u32* bottom, u32* edge) {
+typedef struct {
+    u32 top, bottom, edge, edge_low, lip;
+} FaceColours;
+
+static FaceColours face_colours(Face face) {
     switch (face) {
-        case FACE_RED: *top = TH_RED_T, *bottom = TH_RED_B, *edge = 0x50FFFFFFu; break;
-        case FACE_GREEN: *top = TH_GREEN_T, *bottom = TH_GREEN_B, *edge = 0x50FFFFFFu; break;
-        case FACE_DARK: *top = TH_DARK_T, *bottom = TH_DARK_B, *edge = 0x34FFFFFFu; break;
-        case FACE_LIT: *top = lit_top(), *bottom = lit_bottom(), *edge = lit_edge(); break;
-        default: *top = TH_CREAM_T, *bottom = TH_CREAM_B, *edge = TH_CREAM_EDGE; break;
+        case FACE_RED: return (FaceColours){TH_RED_T, TH_RED_B, 0x58FFFFFFu, 0x00FFFFFFu, 0xFF0E1062u};
+        case FACE_GREEN: return (FaceColours){TH_GREEN_T, TH_GREEN_B, 0x58FFFFFFu, 0x00FFFFFFu, 0xFF1A4814u};
+        case FACE_DARK: return (FaceColours){TH_DARK_T, TH_DARK_B, 0x34FFFFFFu, 0x00FFFFFFu, 0xFF0C0E12u};
+        case FACE_LIT: return (FaceColours){lit_top(), lit_bottom(), 0x80FFFFFFu, lit_edge(), darker(lit_bottom(), 0.60f)};
+        default: return (FaceColours){TH_CREAM_T, TH_CREAM_B, 0xFFFFFFFFu, TH_CREAM_EDGE, 0xFF5C86A6u};  // the lip: warm, like card seen end on
     }
 }
 
-float draw_button(float x, float y, float w, float h, Face face, bool pressed, float lit) {
-    u32 top, bottom, edge, t2, b2, e2;
-    face_colours(face, &top, &bottom, &edge);
-    if (lit > 0.0f && face != FACE_LIT) {
-        face_colours(FACE_LIT, &t2, &b2, &e2);
-        top = col_mix(top, t2, lit), bottom = col_mix(bottom, b2, lit), edge = col_mix(edge, e2, lit);
-    }
-    float r = fminf(TH_R_BUTTON, h * 0.30f), sink = pressed ? 2.0f : 0.0f;
-    draw_shadow(x + 1, y + 4, w - 2, h - 2, 0.35f, pressed ? 0x60000000u : 0x90000000u);
-    draw_rrect(x, y + 3, w, h - 3, r, darker(bottom, 0.52f));  // the lip
-    if (pressed) top = darker(top, 0.92f), bottom = darker(bottom, 0.92f);
-    face_fill(x, y + sink, w, h - 3, r, top, bottom, edge, 1.0f);
+static FaceColours face_between(Face a, Face b, float k) {
+    FaceColours c = face_colours(a);
+    if (k <= 0.0f || a == b) return c;
+    FaceColours d = face_colours(b);
+    return (FaceColours){col_mix(c.top, d.top, k), col_mix(c.bottom, d.bottom, k), col_mix(c.edge, d.edge, k),
+                         col_mix(c.edge_low, d.edge_low, k), col_mix(c.lip, d.lip, k)};
+}
+
+static float button(float x, float y, float w, float h, FaceColours c, float sink) {
+    SNAP_RECT(x, y, w, h);
+    sink = snap(sink);
+    float r = floorf(fminf(TH_R_BUTTON, h * 0.30f));
+    draw_shadow(x + 1, y + 4, w - 2, h - 2, 0.35f, sink > 0 ? 0x60000000u : 0x90000000u);
+    draw_rrect(x, y + 3, w, h - 3, r, c.lip);
+    if (sink > 0) c.top = darker(c.top, 0.96f), c.bottom = darker(c.bottom, 0.96f);
+    face_fill(x, y + sink, w, h - 3, r, c.top, c.bottom, c.edge, c.edge_low, 1.0f);
     return sink;
 }
 
+float draw_button(float x, float y, float w, float h, Face face, bool pressed, float lit) {
+    return button(x, y, w, h, face_between(face, FACE_LIT, lit), pressed ? 2.0f : 0.0f);
+}
+
+float draw_tab(float x, float y, float w, float h, float on, bool pressed) {
+    return button(x, y, w, h, face_between(FACE_CREAM, FACE_RED, on), pressed ? 2.0f : 2.0f * on);
+}
+
 float draw_round_button(float cx, float cy, float r, Face face, bool pressed) {
-    u32 top, bottom, edge;
-    face_colours(face, &top, &bottom, &edge);
+    FaceColours c = face_colours(face);
     float sink = pressed ? 2.0f : 0.0f;
     draw_shadow(cx - r + 1, cy - r + 5, 2 * r - 2, 2 * r - 2, 0.4f, 0x90000000u);
-    draw_rrect(cx - r, cy - r + 3, 2 * r, 2 * r, r, darker(bottom, 0.52f));
-    if (pressed) top = darker(top, 0.92f), bottom = darker(bottom, 0.92f);
-    face_fill(cx - r, cy - r + sink, 2 * r, 2 * r, r, top, bottom, edge, 0.0f);
-    draw_rrect_vgrad(cx - r * 0.72f, cy - r * 0.90f + sink, r * 1.44f, r * 0.72f, r * 0.36f, 0x60FFFFFFu, 0x08FFFFFFu);
+    draw_rrect(cx - r, cy - r + 3, 2 * r, 2 * r, r, c.lip);
+    if (pressed) c.top = darker(c.top, 0.92f), c.bottom = darker(c.bottom, 0.92f);
+    face_fill(cx - r, cy - r + sink, 2 * r, 2 * r, r, c.top, c.bottom, c.edge, c.edge_low, 1.0f);
     return sink;
 }
 
@@ -240,7 +277,7 @@ void draw_row(float x, float y, float w, float h, float lit) {
     u32 top = col_mix(0xFFFAFEFFu, lit_top(), lit), bottom = col_mix(0xFFE2EEF4u, lit_bottom(), lit),
         edge = col_mix(0xFFACC4D2u, lit_edge(), lit);
     draw_shadow(x + 1, y + 2, w - 2, h - 1, 0.25f, 0x80000000u);
-    face_fill(x, y, w, h, TH_R_ROW, top, bottom, edge, lit * 0.9f);
+    face_fill(x, y, w, h, TH_R_ROW, top, bottom, 0xFFFFFFFFu, edge, lit * 0.9f);
 }
 
 void draw_chip(float x, float y, float w, float h, float r) {

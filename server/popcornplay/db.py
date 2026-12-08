@@ -66,6 +66,11 @@ MIGRATIONS: list[str] = [
         PRIMARY KEY (video_id, quality)
     );
     """,
+    # 6: for the stats: how each play was watched (sound only?), and whether from outside the home
+    """
+    ALTER TABLE plays ADD COLUMN quality TEXT NOT NULL DEFAULT '';
+    ALTER TABLE plays ADD COLUMN away INTEGER NOT NULL DEFAULT 0;
+    """,
 ]
 
 _lock = threading.Lock()

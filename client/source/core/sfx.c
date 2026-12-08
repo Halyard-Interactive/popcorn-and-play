@@ -11,9 +11,7 @@
 #define FIRST_CH 16  // channels 0-15 stay free for video audio
 #define NCH 4
 
-static const char* NAMES[SFX_COUNT] = {"move", "select", "back",  "tab",  "on",   "off",  "open",
-                                       "close", "refresh", "error", "toast", "tick", "intro",
-                                       "pour", "lamp", "tv", "curtain"};
+static const char* NAMES[SFX_COUNT] = {"move", "select", "back", "tab", "refresh", "error", "toast", "intro", "lamp", "tv", "curtain", "award"};
 
 static s16* s_pcm[SFX_COUNT];
 static u32 s_len[SFX_COUNT];  // samples

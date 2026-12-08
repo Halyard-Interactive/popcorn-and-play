@@ -15,7 +15,7 @@
 #include "../accent.h"
 #include "../anim.h"
 #include "../draw.h"
-#include "../backdrop.h"
+#include "../rooms.h"
 #include "../hints.h"
 #include "../menu.h"
 #include "../text.h"
@@ -278,7 +278,7 @@ static int current_step(void) {
 }
 
 static void draw_top(void) {
-    backdrop_fill(true);
+    room_draw_soft(0, 0, TOP_W, TOP_H, 1, 1);
     draw_card(14, 10, TOP_W - 28, 204, TH_R_CARD);
     label_draw(&s_title, 30, 19, TH_INK);
     draw_rect(30, 47, TOP_W - 60, 1, TH_INK_LINE);
@@ -305,7 +305,7 @@ static void draw_line(float y, const Label* l, const Label* v, bool pressed, boo
 }
 
 static void draw_bottom(void) {
-    backdrop_fill(false);
+    room_draw_table(0, 0, BOT_W, BOT_H, 1, 1);
     back_button(s_press == 3);
     header_title(&s_header, TH_LIGHT);
     draw_line(ROW1_Y, &s_l_server, &s_v_server, s_press == 1, false);

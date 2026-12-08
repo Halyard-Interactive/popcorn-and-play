@@ -47,10 +47,9 @@ static void sync_done(void* arg) {
     SyncJob* j = arg;
     s_busy = false;
     if (j->changes) {
-        int accent = g_config.accent, theme = g_config.theme;
+        int accent = g_config.accent;
         if (config_apply_changes(j->changes)) {
             if (g_config.accent != accent) accent_set(g_config.accent);
-            if (g_config.theme != theme) theme_set(g_config.theme);
             config_save_async();  // bumps the revision: the new values are reported next
             app_toast("Settings changed from your PC", ui_ic_settings_idx, acc());
             log_printf("settings: changed from the dashboard");

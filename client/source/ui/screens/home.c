@@ -21,7 +21,7 @@
 #include "../accent.h"
 #include "../anim.h"
 #include "../draw.h"
-#include "../backdrop.h"
+#include "../rooms.h"
 #include "../hints.h"
 #include "../menu.h"
 #include "../pics.h"
@@ -613,7 +613,7 @@ static void hero_select(int item) {
     // highlight rests on it: scrolling past twenty videos shouldn't queue
     // twenty lookups on the server ahead of the one you pick.
     snprintf(s_warm_id, sizeof s_warm_id, "%s", v->id);
-    s_warm_at = g_time + (g_config.quality == QUALITY_AUDIO ? 0.35f : 0.6f);  // sound alone is cheap to get ready
+    s_warm_at = g_time + 0.35f;
 }
 
 static void warm_tick(void) {
@@ -624,7 +624,8 @@ static void warm_tick(void) {
     }
     const char* quality = player_pick_quality();
     // Playback+: the video's details and first segment are fetched now, so Play starts from memory.
-    if (player_prepare(s_warm_id, quality)) {
+    const char* next = L->sel + 1 < L->count ? L->rows[L->sel + 1].v.id : "";
+    if (player_prepare(s_warm_id, quality, next)) {
         s_warm_id[0] = 0;
         return;
     }
@@ -696,6 +697,19 @@ static void draw_hero_picture(int k, float alpha) {
         draw_track(TV_X + 18, TV_Y + TV_H - 14, w, 5, (float)v->position / v->duration, acc(), false);
     }
     draw_set_alpha(old);
+}
+
+// The room is lit by the video you're on.
+static void light_tick(void) {
+    const Thumb* t = NULL;
+    if (L->count > 0 && s_hero_has[s_hero_slot]) {
+        const char* id = s_hero_v[s_hero_slot].id;
+        for (int i = 0; i < HERO_SLOTS; i++)
+            if (s_hero[i].id[0] && strcmp(s_hero[i].id, id) == 0 && s_hero[i].hero.state == THUMB_READY) t = &s_hero[i].hero;
+        if (!t) t = list_thumb(id);
+        if (t && t->state != THUMB_READY) return;  // not in yet: the light stays as it is
+    }
+    room_light(t ? t->pal : NULL);
 }
 
 static float hero_mix(void) { return s_hero_fade.x > 1 ? 1 : (s_hero_fade.x < 0 ? 0 : s_hero_fade.x); }
@@ -918,6 +932,7 @@ static void update(const Input* in, float dt) {
         s_tab_prev = s_tab;
     }
 
+    light_tick();
     if (in->down & KEY_SELECT) {
         sfx_play(SFX_OPEN);
         settings_open(&SCREEN_HOME);
@@ -1161,8 +1176,8 @@ static void draw_tab_content(int tab, float ox, float alpha) {
         float old = draw_alpha();
         draw_set_alpha(old * alpha);
         // The field stays put above the results.
-        backdrop_part(false, 0, HEADER_H, BOT_W, SEARCH_H - 2, 1, 1);
-        backdrop_part(false, 0, HEADER_H + SEARCH_H - 2, BOT_W, 6, 1, 0);
+        room_draw_table(0, HEADER_H, BOT_W, SEARCH_H - 2, 1, 1);
+        room_draw_table(0, HEADER_H + SEARCH_H - 2, BOT_W, 6, 1, 0);
         draw_search_field(ox);
         draw_set_alpha(old);
     }
@@ -1170,8 +1185,8 @@ static void draw_tab_content(int tab, float ox, float alpha) {
 
 static void draw_header(void) {
     List* l = L;
-    backdrop_part(false, 0, 0, BOT_W, HEADER_H - 4, 1, 1);
-    backdrop_part(false, 0, HEADER_H - 4, BOT_W, 8, 1, 0);
+    room_draw_table(0, 0, BOT_W, HEADER_H - 4, 1, 1);
+    room_draw_table(0, HEADER_H - 4, BOT_W, 8, 1, 0);
     back_button(s_back_down);
     float p = s_tab_t.x > 1 ? 1 : s_tab_t.x;
     float old = draw_alpha();
@@ -1203,18 +1218,12 @@ static void draw_header(void) {
 
 // The tabs: cream tiles, the one you're in red.
 static void draw_tabbar(void) {
-    backdrop_part(false, 0, TB_Y - 12, BOT_W, 12, 0, 1);
-    backdrop_part(false, 0, TB_Y, BOT_W, BOT_H - TB_Y, 1, 1);
+    room_draw_table(0, TB_Y - 12, BOT_W, 12, 0, 1);
+    room_draw_table(0, TB_Y, BOT_W, BOT_H - TB_Y, 1, 1);
     for (int i = 0; i < TAB_N; i++) {
-        float near = 1.0f - fminf(fabsf(s_lens.x - i), 1.0f), x = 8 + i * TB_STEP, old = draw_alpha();
-        float sink = draw_button(x, TB_Y, TB_W, TB_H, FACE_CREAM, false, 0);
-        if (near > 0.01f) {
-            draw_set_alpha(old * near);
-            sink = draw_button(x, TB_Y, TB_W, TB_H, FACE_RED, true, 0);
-            draw_set_alpha(old);
-        }
+        float near = 1.0f - fminf(fabsf(s_lens.x - i), 1.0f), x = 8 + i * TB_STEP;
+        float sink = draw_tab(x, TB_Y, TB_W, TB_H, near, false);
         u32 ink = col_mix(TH_INK, 0xFFFFFFFFu, near);
-        sink *= near;
         draw_icon(TAB_ICONS[i], x + TB_W * 0.5f - 10, TB_Y + 3 + sink, 20, ink);
         label_draw_center(&s_tab_label[i], x + TB_W * 0.5f, TB_Y + 23 + sink, ink);
     }
@@ -1264,7 +1273,7 @@ static void draw_no_picture(void) {
 static void draw_top(void) {
     List* l = L;
     bool video = l->count > 0 && s_hero_has[s_hero_slot];
-    backdrop_television(video ? draw_hero_pictures : draw_no_picture);
+    room_draw_set(video ? draw_hero_pictures : draw_no_picture);
     if (video) draw_hero_words();
     if (is_offline()) pill(&s_offline, ui_ic_alert_idx, TH_INK_BAD);
     else if (update_info()->state == UPD_READY) pill(&s_update_pill, ui_ic_refresh_idx, TH_INK_GOOD);
@@ -1272,7 +1281,7 @@ static void draw_top(void) {
 }
 
 static void draw_bottom(void) {
-    backdrop_fill(false);
+    room_draw_table(0, 0, BOT_W, BOT_H, 1, 1);
     float p = s_tab_t.x > 1 ? 1 : (s_tab_t.x < 0 ? 0 : s_tab_t.x);
     int dir = s_tab > s_tab_prev ? 1 : -1;
     float slide = g_config.reduce_motion ? 0 : 24;

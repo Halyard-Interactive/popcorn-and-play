@@ -4,7 +4,9 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "core/awards.h"
 #include "core/cts.h"
+#include "core/dns.h"
 #include "core/feed.h"
 #include "player/steps.h"
 #include "player/sync.h"
@@ -544,7 +546,93 @@ static void test_steps_rules(void) {
     CHECK(!steps_give_up(&s, 0, 5000, 200000, 9000, 0, 100));  // nothing lower
 }
 
+// ---- achievements ------------------------------------------------------------
+
+static void test_awards(void) {
+    CHECK(AWARD_COUNT <= 64);
+    int rooms = 0;
+    for (int i = 0; i < AWARD_COUNT; i++) {
+        CHECK(award_find(AWARDS[i].id) == i);  // every id once
+        CHECK(AWARDS[i].need > 0 && strlen(AWARDS[i].id) < 20 && strlen(AWARDS[i].goal) < 56);
+        if (!AWARDS[i].room) continue;
+        rooms++;
+        CHECK(award_for_room(AWARDS[i].room) == i);
+    }
+    CHECK(rooms == 8);
+    CHECK(award_for_room("movie_night") == -1 && award_find("nothing") == -1);
+
+    Tally t = {{0}};
+    uint64_t have = 0;
+    int got[64];
+    CHECK(awards_check(&t, &have, got, 64) == 0 && have == 0);
+    t.n[AW_VIDEOS] = 1;
+    CHECK(awards_check(&t, &have, got, 64) == 1 && got[0] == award_find("first_showing"));
+    CHECK(awards_check(&t, &have, got, 64) == 0);  // only once
+    t.n[AW_VIDEOS] = 0;                            // the PC forgot: what's earned stays
+    CHECK(awards_check(&t, &have, got, 64) == 0 && awards_count(have) == 1);
+    for (int i = 0; i < AW_AWARDS; i++) t.n[i] = 1000000;
+    int n = awards_check(&t, &have, got, 64);
+    CHECK(n == AWARD_COUNT - 1 && got[n - 1] == award_find("final_cut"));  // the twentieth opens the last
+    CHECK(awards_count(have) == AWARD_COUNT);
+
+    char b[48];
+    Tally h = {{0}};
+    h.n[AW_SECONDS] = 42 * 60 + 10;
+    award_progress_text(&h, award_find("season_ticket"), b, sizeof b);
+    CHECK_STR(b, "42 min of 5 h");
+    h.n[AW_VIDEOS] = 300;
+    award_progress_text(&h, award_find("regular"), b, sizeof b);
+    CHECK_STR(b, "25 of 25");
+    time_text(3600 + 20 * 60, b, sizeof b);
+    CHECK_STR(b, "1 h 20 min");
+    time_text(30, b, sizeof b);
+    CHECK_STR(b, "30 s");
+}
+
+static void test_sister_games(void) {
+    Tally t = {{0}};
+    CHECK(tally_sizzle(&t, "version=1\ncoins=12\norders_served=73\ntrophies=11\ns0.stars=3,2,1\n"));
+    CHECK(t.n[AW_SF_ORDERS] == 73 && t.n[AW_SF_TROPHIES] == 3);  // 11 = 1011 in bits
+    CHECK(!tally_sizzle(&t, "not a save") && t.n[AW_SF_ORDERS] == 73);
+    uint8_t d[4 + 2 + 24 * 4] = {'D', 'D', 'P', 'G', 1, 24};
+    d[6] = 5, d[10] = 2, d[11] = 1;
+    CHECK(tally_deeds(&t, d, sizeof d) && t.n[AW_DD_GAMES] == 5 && t.n[AW_DD_WINS] == 258);
+    d[0] = 'X';
+    CHECK(!tally_deeds(&t, d, sizeof d) && !tally_deeds(&t, d, 3));
+}
+
+// ---- looking up names --------------------------------------------------------
+
+static void test_dns(void) {
+    uint8_t q[300];
+    size_t n = dns_question(q, sizeof q, 0x1234, "api.example.com");
+    static const uint8_t WANT[] = {0x12, 0x34, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 3, 'a', 'p', 'i', 7, 'e', 'x', 'a', 'm', 'p', 'l', 'e', 3, 'c', 'o', 'm', 0, 0, 1, 0, 1};
+    CHECK(n == sizeof WANT && memcmp(q, WANT, n) == 0);
+    CHECK(dns_question(q, sizeof q, 1, "") == 0 && dns_question(q, sizeof q, 1, "a..b") == 0 && dns_question(q, 20, 1, "api.example.com") == 0);
+    // the answer: an alias first, then two addresses
+    uint8_t a[200];
+    memcpy(a, WANT, sizeof WANT);
+    a[2] = 0x81, a[3] = 0x80, a[7] = 3;
+    size_t o = sizeof WANT;
+    static const uint8_t REST[] = {0xC0, 12, 0, 5, 0, 1, 0, 0, 0, 60, 0, 4, 1, 'x', 0xC0, 16, 0xC0, 12, 0, 1, 0, 1, 0, 0, 1, 44, 0, 4, 104, 16, 1, 2,
+                                   0xC0, 12, 0, 1, 0, 1, 0, 0, 0, 200, 0, 4, 104, 16, 1, 3};
+    memcpy(a + o, REST, sizeof REST);
+    o += sizeof REST;
+    uint32_t ip[4] = {0}, ttl = 0;
+    CHECK(dns_answer(a, o, 0x1234, ip, 4, &ttl) == 2 && ttl == 200);
+    static const uint8_t FIRST[4] = {104, 16, 1, 2}, SECOND[4] = {104, 16, 1, 3};
+    CHECK(memcmp(&ip[0], FIRST, 4) == 0 && memcmp(&ip[1], SECOND, 4) == 0);
+    CHECK(dns_answer(a, o, 0x1235, ip, 4, &ttl) == -1);  // somebody else's
+    CHECK(dns_answer(a, o, 0x1234, ip, 1, &ttl) == 1);
+    for (size_t cut = 0; cut < o; cut++) dns_answer(a, cut, 0x1234, ip, 4, &ttl);  // cut short anywhere: no reading past the end
+    a[3] = 0x83;  // no such name
+    CHECK(dns_answer(a, o, 0x1234, ip, 4, &ttl) == 0);
+}
+
 int main(void) {
+    test_awards();
+    test_dns();
+    test_sister_games();
     test_steps_good_connection_stays_at_the_top();
     test_steps_drop_outs_are_played_through();
     test_steps_slow_connection_settles();

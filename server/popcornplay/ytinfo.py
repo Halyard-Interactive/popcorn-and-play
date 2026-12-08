@@ -16,7 +16,8 @@ from dataclasses import dataclass
 
 from . import tools
 
-INFO_TTL = 60 * 60
+INFO_TTL = 60 * 60  # how long a lookup is good when its addresses don't say
+SPARE = 45 * 60  # ...and when they do: until this long before they run out (a long video takes a while to fetch)
 SEARCH_TTL = 10 * 60
 _pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="yt")
 _info: dict[str, tuple[float, dict]] = {}
@@ -79,7 +80,10 @@ def _ydl(kind: str):
         else:
             # HLS and DASH manifests are extra requests for formats we never use (only plain files are
             # played): skipping them takes about half a second off every lookup.
-            opts = _opts(extractor_args={"youtube": {"skip": ["hls", "dash", "translated_subs"]}})
+            args: dict = {"skip": ["hls", "dash", "translated_subs"]}
+            if kind == "quick":  # asks as one app instead of two, the one that needs no JavaScript worked out
+                args |= {"player_client": ["visionos"], "player_skip": ["js"]}
+            opts = _opts(extractor_args={"youtube": args})
         ydl = YoutubeDL(opts)
         setattr(_local, kind, ydl)
         setattr(_local, kind + "_uses", 0)
@@ -87,7 +91,38 @@ def _ydl(kind: str):
     return ydl
 
 
+_quick_off_until = 0.0
+_quick_misses = 0
+
+
+def _playable(d: dict) -> bool:
+    """Does it have what playing needs: a picture and a sound, each in a plain file?"""
+    plain = [f for f in d.get("formats") or [] if f.get("url") and str(f.get("protocol", "")).startswith("http") and "m3u8" not in str(f.get("protocol"))]
+    return (any(f.get("vcodec") not in (None, "none") and f.get("acodec") in (None, "none") for f in plain)
+            and any(f.get("acodec") not in (None, "none") and f.get("vcodec") in (None, "none") for f in plain))  # fmt: skip
+
+
 def _extract(video_id: str) -> dict:
+    """The quick way, which is enough for nearly every video; else, or when it fails, yt-dlp's own. When the quick way
+    keeps failing (YouTube changes such things), it's left alone for an hour."""
+    global _quick_off_until, _quick_misses
+    if time.time() >= _quick_off_until:
+        try:
+            ydl = _ydl("quick")
+            d = ydl.sanitize_info(ydl.extract_info(f"https://www.youtube.com/watch?v={video_id}", download=False))
+            if _playable(d):
+                _quick_misses = 0
+                return d
+        except Exception as e:  # noqa: BLE001 - the full lookup says what's wrong
+            setattr(_local, "quick", None)
+            print(f"[yt] {video_id}: the quick lookup didn't work ({str(e)[:120]})", flush=True)
+        _quick_misses += 1
+        if _quick_misses >= 3:
+            _quick_misses, _quick_off_until = 0, time.time() + 3600
+    return _extract_full(video_id)
+
+
+def _extract_full(video_id: str) -> dict:
     ydl = _ydl("info")
     try:
         return ydl.sanitize_info(ydl.extract_info(f"https://www.youtube.com/watch?v={video_id}", download=False))
@@ -175,6 +210,7 @@ async def _lookup(video_id: str, pool: ThreadPoolExecutor | None) -> dict:
 
 
 _ID = re.compile(r"^[A-Za-z0-9_-]{11}$")
+_EXPIRE = re.compile(r"[?&/]expire[=/](\d{10})")
 
 
 def valid_id(video_id: str) -> bool:
@@ -210,15 +246,20 @@ def _save_disk(video_id: str, data: dict) -> None:
         pass
 
 
+def _good(at: float, d: dict, spare: float = SPARE) -> bool:
+    """Is a lookup from then still good? YouTube's addresses say when they run out, about six hours on."""
+    ends = [int(m[1]) for f in d.get("formats") or [] if (m := _EXPIRE.search(f.get("url") or ""))]
+    return time.time() < min(ends) - spare if ends else time.time() - at < INFO_TTL
+
+
 def _load_disk(video_id: str) -> tuple[float, dict] | None:
     import json
 
     p = _disk_path(video_id)
     try:
         at = p.stat().st_mtime
-        if time.time() - at >= INFO_TTL:
-            return None
-        return at, json.loads(p.read_text(encoding="utf-8"))
+        d = json.loads(p.read_text(encoding="utf-8"))
+        return (at, d) if _good(at, d) else None
     except (OSError, ValueError):
         return None
 
@@ -226,7 +267,7 @@ def _load_disk(video_id: str) -> tuple[float, dict] | None:
 async def info(video_id: str, fresh: bool = False, pool: ThreadPoolExecutor | None = None) -> dict:
     """Full info (formats included), cached; concurrent callers share one extraction."""
     hit = _info.get(video_id)
-    if hit and not fresh and time.time() - hit[0] < INFO_TTL:
+    if hit and not fresh and _good(*hit):
         return hit[1]
     if not fresh and valid_id(video_id):
         disk = await asyncio.to_thread(_load_disk, video_id)
@@ -257,7 +298,7 @@ async def info(video_id: str, fresh: bool = False, pool: ThreadPoolExecutor | No
 
 def cached(video_id: str) -> dict | None:
     hit = _info.get(video_id)
-    return hit[1] if hit and time.time() - hit[0] < INFO_TTL else None
+    return hit[1] if hit and _good(*hit) else None
 
 
 _warm_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="yt-warm")
@@ -271,7 +312,7 @@ def warm(video_id: str) -> None:
     dropped (the user has moved on)."""
     global _warm_next
     hit = _info.get(video_id)
-    if (hit and time.time() - hit[0] < INFO_TTL / 2) or video_id in _info_wait or time.time() < _bot_until:
+    if (hit and _good(*hit, SPARE * 2)) or video_id in _info_wait or time.time() < _bot_until:
         return
     _warm_next = video_id
     if not _warm_busy:

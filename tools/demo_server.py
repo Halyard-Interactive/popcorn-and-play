@@ -91,6 +91,17 @@ for vid in ("dEmOaUdIo04", "dEmOaUdIo05"):
     library.save(BY_ID[vid])
 
 
+# Some watching over the last days, for the stats and the first achievements.
+with db.connect() as con:
+    con.execute("DELETE FROM plays")
+    now, r = int(time.time()), random.Random(4)
+    for day, count in ((5, 2), (4, 4), (3, 1), (2, 5), (1, 3), (0, 3)):
+        for k in range(count):
+            v = r.choice(VIDEOS[:6] if k else VIDEOS[:2])
+            con.execute("INSERT INTO plays(device, video_id, started_at, watched, quality, away) VALUES(1, ?, ?, ?, 'std', ?)",
+                        (v[0], now - day * 86400 - k * 2400 - 600, r.uniform(0.5, 1.0) * item(v)["duration"], int(day < 3)))  # fmt: skip
+
+
 def info_for(video_id: str) -> dict:
     d = BY_ID.get(video_id) or BY_ID["dEmOaUdIo01"]
     url = f"http://127.0.0.1:{args.port}/demo-src/"

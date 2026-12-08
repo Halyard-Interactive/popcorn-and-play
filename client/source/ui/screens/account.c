@@ -15,7 +15,7 @@
 #include "../accent.h"
 #include "../anim.h"
 #include "../draw.h"
-#include "../backdrop.h"
+#include "../rooms.h"
 #include "../hints.h"
 #include "../menu.h"
 #include "../tex.h"
@@ -343,7 +343,7 @@ static void draw_steps(void) {
 }
 
 static void draw_top(void) {
-    backdrop_fill(true);
+    room_draw_soft(0, 0, TOP_W, TOP_H, 1, 1);
     draw_card(14, 10, TOP_W - 28, 204, TH_R_CARD);
     if (s_state == A_SIGNED_IN) draw_profile();
     else draw_steps();
@@ -351,7 +351,7 @@ static void draw_top(void) {
 }
 
 static void draw_bottom(void) {
-    backdrop_fill(false);
+    room_draw_table(0, 0, BOT_W, BOT_H, 1, 1);
     back_button(s_press == 0);
     header_title(&s_header, TH_LIGHT);
     if (s_state == A_SIGNED_IN) {

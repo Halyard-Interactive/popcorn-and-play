@@ -14,7 +14,7 @@ import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import StreamingResponse
 
-from .. import library, sponsor, transcode, ytinfo
+from .. import library, sponsor, stats, transcode, ytinfo
 from ..account import account
 from ..pairing import require_device
 
@@ -46,10 +46,11 @@ def _extras_task(video_id: str, skips: bool) -> asyncio.Future:
 async def play(request: Request, video_id: str, quality: str = Query("std", pattern="^(low|std|high|ultra|ultraplus|audio)$"),
                t: float = Query(-1), lang: str = Query("", max_length=12, pattern=r"^[A-Za-z-]*$"),
                sb: int = Query(1, ge=0, le=1), prepare: int = Query(0, ge=0, le=1),
-               first: str = Query("", pattern=STEP)) -> dict:  # fmt: skip
+               first: str = Query("", pattern=STEP), after: str = Query("", alias="next", max_length=11)) -> dict:  # fmt: skip
     """Start a session. prepare=1 (Playback+): the 3DS is getting the video ready before Play is
     pressed. Nothing goes in the history or to YouTube until it calls /play/{session}/start.
-    first: the step it will ask for first (see transcode: steps), when its connection is slow."""
+    first: the step it will ask for first (see transcode: steps), when its connection is slow.
+    next: the video after it in the list. It's only looked up, once this one is ready."""
     lang = lang.lower()
     extras = _extras_task(video_id, bool(sb))
     try:
@@ -63,7 +64,7 @@ async def play(request: Request, video_id: str, quality: str = Query("std", patt
     det = ytinfo.details(info)
     resume = _resume_point(video_id, det["duration"]) if t < 0 else t
     if not prepare:
-        s.play_id = library.record_play(det, getattr(request.state, "device_id", 0))
+        s.play_id = library.record_play(det, getattr(request.state, "device_id", 0), s.profile_name, stats.away(request))
         s.note_position(resume)
     # Start converting now, not when the first segment is asked for: saves a round trip and ffmpeg's start.
     asyncio.ensure_future(_start_run(s.step(first), int(max(0, resume) // transcode.SEG)))
@@ -76,6 +77,8 @@ async def play(request: Request, video_id: str, quality: str = Query("std", patt
         state, skips, pending = None, [], True
     if account.signed_in and not prepare:
         asyncio.ensure_future(_report_start(video_id, resume))
+    if prepare and ytinfo.valid_id(after):
+        ytinfo.warm(after)
     return {
         "session": s.id,
         "duration": s.duration,
@@ -204,7 +207,7 @@ async def start(request: Request, sid: str, position: float = Query(-1)) -> dict
             except ytinfo.YtError as e:
                 raise HTTPException(status_code=422, detail=str(e)) from e
         pos = max(0.0, position)
-        s.play_id = library.record_play(ytinfo.details(info), getattr(request.state, "device_id", 0))
+        s.play_id = library.record_play(ytinfo.details(info), getattr(request.state, "device_id", 0), s.profile_name, stats.away(request))
         s.note_position(pos)
         if account.signed_in:
             asyncio.ensure_future(_report_start(s.video_id, pos))

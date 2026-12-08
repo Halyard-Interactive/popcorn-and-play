@@ -1,22 +1,11 @@
-"""Popcorn & Play's pictures as 3D scenes: a soft, round little television on a sideboard in the evening,
-with popcorn and a lamp, the room's lights out of focus behind it.
+"""Two of Popcorn & Play's pictures as 3D scenes: the little television of the icon, and the curtain between screens.
 
-    blender -b --factory-startup --python tools/brand/tv_scene.py -- <screen.png> <out folder> [jobs] [--samples N] [--scale F]
+    blender -b --factory-startup --python tools/brand/tv_scene.py -- <screen.png> <out folder> [icon] [curtain]
 
-jobs (default: all of them):
-  banner   tv_banner.png, 1024x512: the whole scene for the HOME Menu
   icon     tv_icon.png, 768x768: the television alone, transparent
-  title    title_*.png, 1200x720: the title screen's scene, a picture for each stage of the opening
-           (dark; the lamp on and the bucket filling up, 0 to 4; the television on)
-  wide     wide.png, 1920x720: the same with more of the room, for the README and the PC's dashboard
-  kernels  kernel_*.png, 192x192: popped kernels to drop into the bucket, transparent
-  set      set_room.png and set_tv.png, 1200x720: the wide television the highlighted video is shown on,
-           straight on, and the room behind it
-  wood     wood.png, 960x720: the table under the bottom screen
-  curtain  curtain.png, 720x1440: one half of a velvet curtain, for going between screens, transparent
-tools/brand/make_brand.py --render makes screen.png (what's on the television), runs this, and keeps the
-pictures in tools/brand/art, so a normal build needs no Blender. Everything is modelled here; nothing is
-downloaded.
+  curtain  curtain.png, 720x1440: one half of a velvet curtain, transparent
+tools/brand/make_brand.py --render makes screen.png (what's on the television), runs this, and keeps the pictures in
+tools/brand/art, so a normal build needs no Blender. The rooms are in rooms_places.py. Everything is modelled here.
 """
 from __future__ import annotations
 
@@ -366,121 +355,6 @@ def television(screen_png: str | None, glow: float, bold: bool):
 # ---- the rest of the room -------------------------------------------------------------------------
 
 
-def popped(c, rnd, tones, kern, root):
-    """One popped kernel: a handful of puffs, sometimes with a bit of its shell."""
-    m = rnd.choice(tones)
-    for _ in range(rnd.randint(5, 7)):
-        d = Vector((rnd.gauss(0, 1), rnd.gauss(0, 1), rnd.gauss(0, 1))).normalized()
-        b = ball("puff", c + d * 0.033, rnd.uniform(0.024, 0.038), m, root, 2)
-        b.scale = (rnd.uniform(.85, 1.15), rnd.uniform(.85, 1.15), rnd.uniform(.85, 1.15))
-    if rnd.random() < 0.5:
-        ball("seed", c + Vector((rnd.uniform(-.02, .02), -0.036, rnd.uniform(-.01, .02))), 0.016, kern, root, 2)
-
-
-def corn_tones():
-    return ([plain(f"corn{i}", c, 0.62, sss=0.25) for i, c in enumerate(("#FFF3D2", "#FFE9B4", "#FFDD8E", "#FFF8E4"))],
-            plain("kernel", "#E39A2B", 0.5))
-
-
-def popcorn(loc, s=1.0, seed=4, level=4):
-    """The bucket, filled up to `level` layers (0 empty, 4 heaped, with two that got away beside it)."""
-    rnd = random.Random(seed)
-    root = bpy.data.objects.new("popcorn", None)
-    bpy.context.scene.collection.objects.link(root)
-    red, white = plain("stripe_r", "#D8362C", 0.5), plain("stripe_w", "#FFF6E6", 0.5)
-    H, r0, r1, K = 0.62, 0.205, 0.285, 96
-    prof = [(0.0001, 0.0), (r0, 0.0)] + [(r0 + (r1 - r0) * i / 8, H * i / 8) for i in range(1, 9)] + [(r1 + 0.012, H + 0.012), (r1 - 0.012, H + 0.006), (r0, 0.2)]
-    lathe("bucket", prof, None, root, K, mats=[red, white], pick=lambda i: (i // 6) % 2)
-    tones, kern = corn_tones()
-    spots = []
-    for ring, (rad, z, cnt) in enumerate(((0.245, H + 0.00, 17), (0.19, H + 0.075, 13), (0.12, H + 0.14, 9), (0.04, H + 0.185, 4))):
-        for i in range(cnt):
-            a = 2 * math.pi * (i + 0.5 * (ring % 2)) / cnt + rnd.uniform(-.12, .12)
-            spots.append((rad * math.cos(a), rad * math.sin(a), z + rnd.uniform(-.02, .03), ring + 1))
-    spots += [(0.42, -0.16, 0.035, 4), (0.33, -0.30, 0.035, 4)]  # two that got away
-    for x, y, z, at in spots:
-        if at <= level:
-            popped(Vector((x, y, z)), random.Random(f"{seed} {x:.4f} {y:.4f}"), tones, kern, root)
-    root.location = loc
-    root.scale = (s, s, s)
-    root.rotation_euler.z = math.radians(8)
-    return root
-
-
-def lamp(loc, s=1.0, on=True):
-    """A table lamp: a cloth shade on a round glazed foot."""
-    root = bpy.data.objects.new("lamp", None)
-    bpy.context.scene.collection.objects.link(root)
-    glaze = plain("glaze", "#F2B632", 0.22, coat=0.7)
-    brass = plain("brass", "#D9A441", 0.25, metal=1.0)
-    trim = plain("shade_trim", "#E08A3C", 0.8, emit="#FF8A30", strength=0.25 if on else 0)
-    shade = plain("shade", "#FFE3B8", 0.85, emit="#FFA04A", strength=1.15 if on else 0)
-    foot = [(0.0001, 0), (0.13, 0), (0.135, 0.02)] + [(0.215 * math.sin(math.pi * (0.16 + 0.76 * i / 16)) ** 0.8, 0.02 + 0.40 * i / 16) for i in range(1, 17)]
-    lathe("foot", foot + [(0.045, 0.44)], glaze, root)
-    lathe("neck", [(0.034, 0.42), (0.034, 0.54)], brass, root, 32)
-    lathe("shade", [(0.365, 0.50), (0.225, 0.95), (0.215, 0.95), (0.355, 0.50)], shade, root)
-    for rad, z in ((0.366, 0.505), (0.226, 0.945)):
-        lathe("band", [(rad - 0.004, z - 0.016), (rad + 0.005, z - 0.014), (rad + 0.003, z + 0.014), (rad - 0.006, z + 0.016)], trim, root)
-    root.location = loc
-    root.scale = (s, s, s)
-    for z, e in ((1.25, 14), (0.42, 5)) if on else ():  # up the wall, and down onto the wood
-        d = bpy.data.lights.new("bulb", "POINT")
-        d.energy, d.color, d.shadow_soft_size = e, srgb("#FFA550")[:3], 0.2
-        o = bpy.data.objects.new("bulb", d)
-        bpy.context.scene.collection.objects.link(o)
-        o.location = (loc[0], loc[1] - (0.0 if z > 1 else 0.30 * s), loc[2] + z * s)
-    return root
-
-
-def room(lights=15.0, gap=2.35, high=0.0, sag2=0.95):
-    """lights: how bright the string lights are; gap: how far either side of the middle the upper ones
-    stay away from the lettering; high: hung this much higher; sag2: how far the lower string hangs."""
-    rnd = random.Random(11)
-    top = wood("walnut", "#4A2412", "#9A5A2C", 0.9, 0.33)
-    b = soft_box("sideboard", 5.0, 0.16, 2.4, 0.05, 12, -0.95, top)
-    b.location.z = -0.16
-    wall = plain("wall", "#12605F", 0.9)
-    mesh("wall", [(-9, 4.6, -3), (9, 4.6, -3), (9, 4.6, 6), (-9, 4.6, 6)], [(0, 1, 2, 3)], wall, smooth=False)
-    # String lights in two swags, far out of focus.
-    colors = ("#FFC36B", "#FFD9A0", "#FF9A5C", "#7FE3D2", "#FFC36B")
-    mats = [plain(f"bulb{i}", c, emit=c, strength=lights) for i, c in enumerate(colors)]
-    for x0, x1, z, sag, n in ((-4.4, 0.1, 2.35, 0.85, 9), (0.1, 4.4, 2.35, 0.75, 9), (-5.2, 5.2, 1.75, sag2, 12)):
-        for i in range(n):
-            f = i / (n - 1)
-            x = x0 + (x1 - x0) * f
-            if z > 2 and abs(x) < gap:
-                continue  # behind the lettering: a glow in a gap reads as an accent
-            ball("light", (x, 4.2, high + z - sag * 4 * f * (1 - f) + rnd.uniform(-.05, .05)), 0.055, mats[(i + (x0 > -1)) % 5], None, 2)
-    # A plant in the corner, only a soft shape from here.
-    leaf = plain("leaf", "#2E8B57", 0.5)
-    clay, soil = plain("clay", "#C9683E", 0.7), plain("soil", "#3A2216", 0.9)
-    lathe("pot", [(0.0001, -0.62), (0.27, -0.62), (0.37, 0.40), (0.42, 0.40), (0.43, 0.56), (0.37, 0.56), (0.36, 0.48)], clay, loc=(3.05, 3.0, 0))
-    lathe("soil", [(0.0001, 0.50), (0.37, 0.49)], soil, loc=(3.05, 3.0, 0))
-    for i in range(16):
-        a = rnd.uniform(-1.15, 1.15)
-        L = rnd.uniform(0.9, 1.5)
-        o = ball("leaf", (3.05 + math.sin(a) * L * 0.55, 3.0 + rnd.uniform(-.3, .3), 0.55 + math.cos(a) * L * 0.62), 0.5, leaf, None, 3)
-        o.scale = (0.20, 0.06, L * 0.75)
-        o.rotation_euler = (rnd.uniform(-.3, .3), a, 0)
-
-
-def banner(png: str, out: Path):
-    reset(int(opt("--samples", 160)), False)
-    world("#2A5A66", 0.35)
-    room()
-    tv = television(png, 2.1, False)
-    tv.rotation_euler.z = math.radians(-5)
-    tv.location = (0.0, 0.0, 0.0)
-    popcorn((1.33, -0.10, 0.0), 1.12)
-    lamp((-1.40, 0.20, 0.0), 1.12)
-    area((-3.2, -3.8, 4.2), (0, 0, 0.7), 210, 2.6, "#FFD9AE")
-    area((3.8, -3.0, 2.4), (0, 0, 0.7), 80, 3.0, "#A9D8FF")
-    area((0.5, 3.4, 3.6), (0, 0.4, 1.0), 170, 2.0, "#FFE0B8")
-    area((0, 2.2, 5.5), (0, 4.6, 1.2), 160, 3.0, "#8FE0D6")
-    camera((0.0, -7.6, 1.70), (0.0, 0.0, 0.99), 59, (1024, 512), focus=(0, -0.05, 0.8), fstop=0.22)
-    render(out / "tv_banner.png")
-
-
 def icon(png: str, out: Path):
     reset(int(opt("--samples", 128)), True)
     bpy.context.scene.view_settings.exposure = 0.1
@@ -494,202 +368,10 @@ def icon(png: str, out: Path):
     render(out / "tv_icon.png")
 
 
-def title(png: str, out: Path, wide=False):
-    """The title screen's scene from one camera, stage by stage."""
-    def stage(name, lamp_on, tv_on, level, border=None):
-        reset(int(opt("--samples", 160)), False)
-        sc = bpy.context.scene
-        world("#2A5A66" if lamp_on else "#1C3550", 0.35 if lamp_on else 0.16)
-        room(15.0 if lamp_on else 0.05, gap=2.6 if wide else 3.3, high=0.36, sag2=0.50)
-        tv = television(png if tv_on else None, 2.1, False)
-        tv.rotation_euler.z = math.radians(-5)
-        popcorn((1.36, -0.16, 0.0), 1.18, level=level)
-        lamp((-1.42, 0.16, 0.0), 1.16, lamp_on)
-        if lamp_on:
-            k = 1.0 if tv_on else 0.72
-            area((-3.2, -3.8, 4.2), (0, 0, 0.7), 210 * k, 2.6, "#FFD9AE")
-            area((3.8, -3.0, 2.4), (0, 0, 0.7), 80 * k, 3.0, "#A9D8FF")
-            area((0.5, 3.4, 3.6), (0, 0.4, 1.0), 170 * k, 2.0, "#FFE0B8")
-            area((0, 2.2, 5.5), (0, 4.6, 1.2), 160 * k, 3.0, "#8FE0D6")
-        else:  # the moon, from a window off to the right
-            area((4.6, -2.2, 3.4), (0, 0, 0.6), 60, 1.6, "#7FA8E8")
-            area((0, 2.2, 5.5), (0, 4.6, 1.2), 14, 3.0, "#6F9FE0")
-        camera((0.0, -7.6, 1.86), (0.0, 0.0, 1.17), 57.5, (1200, 720), focus=(0, -0.05, 0.8), fstop=0.22)
-        if wide:
-            camera((0.0, -7.6, 1.80), (0.0, 0.0, 1.16), 39, (1920, 720), focus=(0, -0.05, 0.8), fstop=0.15)
-            render(out / "wide.png")
-            return
-        if border:  # only what changes
-            sc.render.use_border, sc.render.use_crop_to_border = True, False
-            sc.render.border_min_x, sc.render.border_max_x, sc.render.border_min_y, sc.render.border_max_y = border
-        render(out / f"title_{name}.png")
-
-    if wide:
-        stage("wide", True, True, 4)
-        return
-    stage("dark", False, False, 0)
-    stage("fill0", True, False, 0)
-    for n in range(1, 5):
-        stage(f"fill{n}", True, False, n, (0.70, 0.95, 0.0, 0.60))
-    stage("on", True, True, 4)
-
-
-def kernels(out: Path):
-    for i in range(4):
-        reset(int(opt("--samples", 96)), True)
-        world("#BFD6D2", 0.45)
-        tones, kern = corn_tones()
-        popped(Vector((0, 0, 0)), random.Random(50 + i), tones, kern, None)
-        area((-2.2, -2.8, 3.4), (0, 0, 0), 120, 2.0, "#FFE4C4")
-        area((2.4, 1.6, 1.4), (0, 0, 0), 40, 2.0, "#FFC890")
-        camera((0.0, -3.0, 0.5), (0, 0, 0), 420, (192, 192))
-        render(out / f"kernel_{i}.png")
-
-
-def rounded(a, b, r, k=24):
-    """A rounded rectangle's outline, half sizes a and b."""
-    pts = []
-    for q, (sx, sy) in enumerate(((1, 1), (-1, 1), (-1, -1), (1, -1))):
-        for i in range(k):
-            t = math.pi / 2 * (q + i / (k - 1))
-            pts.append((sx * (a - r) + r * math.cos(t), sy * (b - r) + r * math.sin(t)))
-    return pts
-
-
 # The wide television, in the top screen's pixels (400 x 240): where the picture goes, and the set round it.
 SET_PICTURE = (54, 13, 256, 144)  # x, y, w, h
 SET_BODY = (35, -5, 333, 178)
 SET_R = 13
-
-
-def px(x, y):
-    """A point of the top screen in the straight-on scene: 100 px to a unit, the middle at the origin."""
-    return (x - 200) / 100, (120 - y) / 100
-
-
-def wide_set(out: Path):
-    """The television the highlighted video is shown on. Two pictures: the room and the sideboard with
-    nothing on it, and the television with its shadow (its screen cut out: the video is drawn behind)."""
-    def scene(transparent):
-        reset(int(opt("--samples", 160)), transparent)
-        world("#2A5A66", 0.35)
-        area((-3.4, -4.6, 3.8), (0, 0, 0), 250, 2.6, "#FFD9AE")
-        area((3.8, -3.6, 1.6), (0, 0, 0), 90, 3.0, "#A9D8FF")
-        area((-0.4, 2.0, 3.4), (0, 0.2, 0.6), 110, 2.0, "#FFE0B8")
-        cam = camera((0, -12, 0), (0, 0, 0), 50, (1200, 720))
-        cam.data.type = "ORTHO"
-        cam.data.ortho_scale = 4.0
-
-    # The room: the title's, from its own camera, with nothing standing on the sideboard.
-    reset(int(opt("--samples", 160)), False)
-    world("#2A5A66", 0.35)
-    room(15.0, gap=0, high=0.35, sag2=0.55)
-    area((-3.2, -3.8, 4.2), (0, 0, 0.7), 160, 2.6, "#FFD9AE")
-    area((0.5, 3.4, 3.6), (0, 0.4, 1.0), 130, 2.0, "#FFE0B8")
-    area((0, 2.2, 5.5), (0, 4.6, 1.2), 160, 3.0, "#8FE0D6")
-    camera((0.0, -7.6, 1.86), (0.0, 0.0, 1.17), 57.5, (1200, 720), focus=(0, -0.6, 0.0), fstop=0.16)
-    render(out / "set_room.png")
-
-    scene(True)
-    shell = plain("shell", "#F0702A", rough=0.32, coat=0.6)
-    face = plain("face", "#FFE9C9", rough=0.4, coat=0.3)
-    dark = plain("dark", "#14222A", rough=0.35, coat=0.3)
-    chrome = plain("chrome", "#E8E6E0", rough=0.18, metal=1.0)
-    leg = wood("leg", "#5A2F17", "#A0612F", 2.0)
-    bx, by, bw, bh = SET_BODY
-    cx, cz = px(bx + bw / 2, by + bh / 2)
-    body = soft_box("body", bw / 200, bh / 200, 0.9, 0.13, 7.5, 0.0, shell)
-    body.location = (cx, 0, cz)
-    plate = soft_box("plate", bw / 200 - 0.075, bh / 200 - 0.075, 0.10, 0.03, 9.0, -0.03, face)
-    plate.location = (cx, 0, cz)
-    sx, sy, sw, sh = SET_PICTURE
-    px0, pz0 = px(sx + sw / 2, sy + sh / 2)
-    # The trim: a rounded ring just outside the picture.
-    K, R = 96, 12
-    outline = rounded(sw / 200 + 0.022, sh / 200 + 0.022, SET_R / 100 + 0.022)
-    n = len(outline)
-    verts, faces = [], []
-    for i, (x, z) in enumerate(outline):
-        (xa, za), (xb, zb) = outline[i - 1], outline[(i + 1) % n]
-        tx, tz = xb - xa, zb - za
-        L = math.hypot(tx, tz) or 1
-        nx, nz = tz / L, -tx / L
-        for j in range(R):
-            q = 2 * math.pi * j / R
-            verts.append((x + nx * 0.030 * math.cos(q), -0.035 - 0.030 * math.sin(q), z + nz * 0.030 * math.cos(q)))
-    for i in range(n):
-        for j in range(R):
-            i2, j2 = (i + 1) % n, (j + 1) % R
-            faces.append((i * R + j, i * R + j2, i2 * R + j2, i2 * R + j))
-    ring = mesh("trim", verts, faces, dark)
-    ring.location = (px0, 0, pz0)
-    # The picture's place: nothing at all there (the app draws the video behind it).
-    hole = bpy.data.materials.new("hole")
-    hole.use_nodes = True
-    nt = hole.node_tree
-    nt.nodes.clear()
-    h, o = nt.nodes.new("ShaderNodeHoldout"), nt.nodes.new("ShaderNodeOutputMaterial")
-    nt.links.new(h.outputs[0], o.inputs["Surface"])
-    pts = rounded(sw / 200 + 0.02, sh / 200 + 0.02, SET_R / 100 + 0.02)
-    cut = mesh("cut", [(x, -0.04, z) for x, z in pts], [tuple(range(len(pts)))], hole, smooth=False)
-    cut.location = (px0, 0, pz0)
-    kx = (sx + sw + 11 + bx + bw - 9) / 2
-    for i, ky in enumerate((36, 72)):
-        r = 0.115
-        x, z = px(kx, ky)
-        k = lathe("knob", [(0.0001, 0.085), (r * 0.80, 0.085), (r * 0.93, 0.075), (r, 0.055), (r, 0.0)], dark if i else shell, None, 48)
-        k.rotation_euler = (math.radians(90), 0, 0)
-        k.location = (x, -0.03, z)
-        ringk = lathe("knob_ring", [(r * 1.0, 0.02), (r * 1.20, 0.016), (r * 1.24, 0.0)], chrome, None, 48)
-        ringk.rotation_euler = (math.radians(90), 0, 0)
-        ringk.location = (x, -0.033, z)
-        mark = soft_box("mark", 0.014, r * 0.36, 0.012, 0.004, 4, 0, face, None, 4)
-        a = math.radians(35 if i else -28)
-        mark.rotation_euler = (0, a, 0)
-        mark.location = (x + math.sin(a) * r * 0.42, -0.122, z + math.cos(a) * r * 0.42)
-    for i in range(6):
-        x, z = px(kx, 100 + i * 9)
-        s = soft_box("slot", 0.12, 0.016, 0.02, 0.007, 4, 0, dark, None, 4)
-        s.location = (x, -0.045, z)
-    for lx in (bx + 44, bx + bw - 44):
-        x, z = px(lx, by + bh - 4)
-        rod("leg", (x + (0.05 if lx > 200 else -0.05), 0.2, z - 0.28), (x, 0.2, z), 0.05, 0.08, leg)
-    render(out / "set_tv.png")
-
-
-def table(out: Path):
-    """The walnut the bottom screen's buttons lie on, seen from above in the lamp's light."""
-    reset(int(opt("--samples", 128)), False)
-    world("#2A3A40", 0.25)
-    top = wood("walnut", "#3A1D10", "#7A4A28", 0.9, 0.45, along=0.42)
-    nt = top.node_tree  # and the fine dark pores of real walnut
-    b = nt.nodes["Principled BSDF"]
-    base = b.inputs["Base Color"].links[0].from_socket
-    co, mp, n = nt.nodes.new("ShaderNodeTexCoord"), nt.nodes.new("ShaderNodeMapping"), nt.nodes.new("ShaderNodeTexNoise")
-    mp.inputs["Scale"].default_value = (2.4, 46, 1)
-    n.inputs["Scale"].default_value, n.inputs["Detail"].default_value = 2.0, 4
-    ramp, mix = nt.nodes.new("ShaderNodeValToRGB"), nt.nodes.new("ShaderNodeMixRGB")
-    ramp.color_ramp.elements[0].position, ramp.color_ramp.elements[1].position = 0.30, 0.52
-    ramp.color_ramp.elements[0].color, ramp.color_ramp.elements[1].color = (0.42, 0.40, 0.38, 1), (1, 1, 1, 1)
-    mix.blend_type = "MULTIPLY"
-    mix.inputs[0].default_value = 1.0
-    nt.links.new(co.outputs["Object"], mp.inputs["Vector"])
-    nt.links.new(mp.outputs["Vector"], n.inputs["Vector"])
-    nt.links.new(n.outputs["Fac"], ramp.inputs["Fac"])
-    nt.links.new(base, mix.inputs[1])
-    nt.links.new(ramp.outputs["Color"], mix.inputs[2])
-    nt.links.new(mix.outputs[0], b.inputs["Base Color"])
-    mesh("top", [(-3, -3, 0), (3, -3, 0), (3, 3, 0), (-3, 3, 0)], [(0, 1, 2, 3)], top, smooth=False)
-    for y in (-0.62, 0.40):  # the joints between three boards
-        b = plain("joint", "#140804", 0.8)
-        mesh("joint", [(-3, y - 0.006, 0.001), (3, y - 0.006, 0.001), (3, y + 0.006, 0.001), (-3, y + 0.006, 0.001)], [(0, 1, 2, 3)], b, smooth=False)
-    area((-2.4, 2.6, 2.6), (0.2, 0.2, 0), 62, 1.8, "#FFC88E")
-    area((2.6, -1.6, 2.6), (0, 0, 0), 26, 2.4, "#8FC8D8")
-    cam = camera((0, 0, 6), (0, 0.0001, 0), 50, (960, 720))
-    cam.rotation_euler = (0, 0, 0)
-    cam.data.type = "ORTHO"
-    cam.data.ortho_scale = 3.2
-    render(out / "wood.png")
 
 
 def curtain(out: Path):
@@ -734,16 +416,13 @@ def curtain(out: Path):
     render(out / "curtain.png")
 
 
-JOBS = ("banner", "icon", "title", "wide", "kernels", "set", "wood", "curtain")
-
-
 def main():
     png, out = ARGS[0], Path(ARGS[1])
-    jobs = [a for a in ARGS[2:] if a in JOBS] or JOBS
-    for job in jobs:
-        {"banner": lambda: banner(png, out), "icon": lambda: icon(png, out), "title": lambda: title(png, out), "wide": lambda: title(png, out, True),
-         "kernels": lambda: kernels(out), "set": lambda: wide_set(out), "wood": lambda: table(out),
-         "curtain": lambda: curtain(out)}[job]()  # fmt: skip
+    jobs = ARGS[2:] or ["icon", "curtain"]
+    if "icon" in jobs:
+        icon(png, out)
+    if "curtain" in jobs:
+        curtain(out)
 
 
 main()

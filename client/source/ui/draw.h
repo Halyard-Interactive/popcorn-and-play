@@ -37,7 +37,9 @@ void draw_card(float x, float y, float w, float h, float r);
 // A glossy button standing on its lip; pressed, it sinks onto it. lit (0..1) turns it gold as the
 // highlight arrives. Returns how far its words go down with it. Its face is h - 3 tall.
 float draw_button(float x, float y, float w, float h, Face face, bool pressed, float lit);
-// The same, round.
+// One of several tabs: cream, red and down as `on` goes to 1.
+float draw_tab(float x, float y, float w, float h, float on, bool pressed);
+// The same as draw_button, round.
 float draw_round_button(float cx, float cy, float r, Face face, bool pressed);
 // What to write on it: the ink, and the shadow under white words (0 on cream and gold).
 u32 button_ink(Face face, float lit);

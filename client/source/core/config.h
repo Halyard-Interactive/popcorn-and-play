@@ -22,7 +22,7 @@ typedef struct {
     bool stats_nerds;  // stats overlay on the video
     bool battery_saver;  // bottom screen off while a video plays, dimmer, lighter animations
     bool reduce_motion;  // calmer springs, no parallax
-    int theme;         // index into THEMES (ui/accent.h); 0 = plain accent colours
+    char room[16];     // where you watch: an id from ROOMS (ui/rooms.h); empty = the first
     char audio_lang[12];  // soundtrack language: "" = the console's, "orig" = the video's own, else a code ("es")
     int skip_short;    // seconds ZL/ZR and Left/Right on the D-pad jump (5, 10, 15)
     int skip_long;     // seconds L/R jump (15, 30, 60)
@@ -36,7 +36,7 @@ typedef struct {
     bool start_lists;  // after the opening: straight to the lists and their tabs, not the title's buttons
     bool autopilot;    // dev only: scripted input for emulator checks (never saved)
     bool monkey;       // dev only: random presses and taps for minutes, to shake out freezes (never saved)
-    bool gallery;      // dev only: just the theme backgrounds, a new one every 2.5 s (never saved)
+    bool open_rooms;   // dev only: every room is open (never saved)
 } Config;
 
 enum { QUALITY_AUTO, QUALITY_LOW, QUALITY_STD, QUALITY_HIGH, QUALITY_ULTRA, QUALITY_AUDIO, QUALITY_ULTRAPLUS, QUALITY_COUNT };

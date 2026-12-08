@@ -18,6 +18,10 @@ bool net_global_init(void);
 // While the HOME menu (or another system applet) is up: transfers under way stop at once and new
 // ones wait until the app is back, so nothing of ours runs while the system has the console.
 void net_hold(bool hold);
+void net_closing(void);      // the app is closing: every transfer stops now, for good
+bool net_leaving(void);      // one of the two: a wait on this thread should end
+int net_active(void);        // transfers under way
+float net_let_go_ms(void);   // how long the last net_hold took to stop them all (-1: not yet)
 bool net_held(void);
 // What the network is doing right now, in a few words (for the HOME menu log).
 void net_activity(char* out, size_t cap);

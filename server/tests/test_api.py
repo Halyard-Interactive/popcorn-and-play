@@ -189,11 +189,14 @@ def test_prepare_counts_nothing_until_start(paired, monkeypatch):
     monkeypatch.setattr(ytinfo, "info", fake_info)
     monkeypatch.setattr(ytinfo, "cached", lambda vid: info)
     monkeypatch.setattr(play_routes, "_extras", fake_extras)
-    monkeypatch.setattr(library, "record_play", lambda det, device=0: plays.append(det["id"]) or 7)
+    monkeypatch.setattr(library, "record_play", lambda det, device=0, quality="", away=False: plays.append(det["id"]) or 7)
+    warmed = []
+    monkeypatch.setattr(ytinfo, "warm", warmed.append)
     play_routes._extras_tasks.clear()
 
-    r = paired.post("/play/abcdefghijk", params={"quality": "std", "prepare": 1})
+    r = paired.post("/play/abcdefghijk", params={"quality": "std", "prepare": 1, "next": "bbbbbbbbbbb"})
     assert r.status_code == 200 and r.json()["session"] == "sess1"
+    assert warmed == ["bbbbbbbbbbb"]  # the one after it in the list is looked up too
     assert plays == [] and fake.play_id == 0
     assert paired.post("/play/sess1/start", params={"position": 12}).status_code == 200
     assert plays == ["abcdefghijk"] and fake.play_id == 7

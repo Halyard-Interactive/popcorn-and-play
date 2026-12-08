@@ -1,12 +1,12 @@
-// The opening and the title screen, laid out like the sister apps'.
+// The opening and the title screen, laid out like the sister games'.
 //
-// The opening plays once, when the app starts: a dark living room, the lamp comes on, popcorn drops into
-// its bucket, the television lights up, the name lands and the buttons come up. The app's pictures are
-// read while the room is still dark, and the feed loads behind all of it. Any button or a touch skips to
+// The opening plays once, when the app starts: the room you picked, dark; its lamps come on, the screen wakes
+// up and lights it, the name lands, popcorn flies and the buttons come up. Any button or a touch skips to
 // the end.
 //
-// The title: Watch, Keep watching, Search, Watch later, Downloads, Settings, and a line along the bottom
-// that is about updates (or what's playing). When an update is ready, a panel offers it too.
+// The title: Watch, Keep watching, Search, Achievements, Rooms, Settings, and a line along the bottom that is
+// about updates (or what's playing). On the room's screen is the video Keep watching goes on with, or the
+// newest one. When an update is ready, a panel offers it.
 //   A press   L R the lists and their tabs   Y search   SELECT settings   START what's playing, or restart
 //   into an update
 // With Settings > Start with videos, the opening goes on to the lists by itself.
@@ -18,20 +18,22 @@
 #include "../../core/config.h"
 #include "../../core/net.h"
 #include "../../core/offline.h"
+#include "../../core/record.h"
 #include "../../core/sfx.h"
 #include "../../core/update.h"
 #include "../../core/worker.h"
 #include "../../player/player.h"
 #include "../accent.h"
-#include "../backdrop.h"
+#include "../rooms.h"
 #include "../menu.h"
 #include "../pics.h"
+#include "../tex.h"
 #include "../text.h"
 #include "pic_bits.h"
 #include "screens.h"
 #include "ui.h"
 
-enum { B_WATCH, B_KEEP, B_SEARCH, B_LATER, B_DOWNLOADS, B_SETTINGS, B_LINE, B_COUNT };
+enum { B_WATCH, B_KEEP, B_SEARCH, B_AWARDS, B_ROOMS, B_SETTINGS, B_LINE, B_COUNT };
 enum { U_LATER, U_RESTART };
 
 static Menu s_menu, s_upd;
@@ -49,35 +51,29 @@ static float s_keep_at = -100;
 
 // ---- the opening's clock ----------------------------------------------------------------------------
 
-// Seconds. The clock stands at LOADED until every picture is in (the room is dark and still then).
-#define LOADED 0.30f
-#define LAMP_AT 0.62f
-#define CORN_FROM 0.86f
-#define TV_AT 2.36f
-#define LOGO_AT 2.80f
-#define MENU_AT 2.98f
-#define END_AT 3.85f
-static const float FILL_AT[4] = {1.26f, 1.56f, 1.86f, 2.16f};  // the bucket is this full from then on
+// Seconds. The clock stands at LOADED until the name and the curtain are in (the room is dark and still then).
+#define LOADED 0.15f
+#define LAMP_AT 0.40f
+#define TV_AT 1.05f
+#define LOGO_AT 1.62f
+#define LAND 0.30f  // the name takes this long to land
+#define MENU_AT 1.90f
+#define END_AT 2.75f
 
 static float s_t = -1.0f;
 static bool s_opened;  // it has played: coming back shows the title finished
 static float s_idle;   // since the title was entered
 static bool s_to_lists;  // the opening goes on to the lists: the buttons don't come up
+static float s_corn = 100.0f;  // since the popcorn flew
 
 static bool opening(void) { return s_t < END_AT; }
 
-// The popcorn: each falls for FALL seconds and lands at its time, some on the rim and off it.
+static float ramp(float a, float b) {
+    float k = (s_t - a) / (b - a);
+    return k < 0 ? 0 : (k > 1 ? 1 : k);
+}
+
 #define CORNS 26
-#define FALL 0.42f
-// Where things are in the pictures (tools/brand/make_brand.py, tv_scene.py).
-#define MOUTH_X0 291.0f  // the bucket's rim
-#define MOUTH_X1 342.0f
-#define MOUTH_Y 166.0f
-#define FILL_X 280.0f    // the part of the picture that changes as it fills
-#define FILL_Y 96.0f
-#define TUBE_X 188.7f    // the television's screen, its middle
-#define TUBE_Y 150.8f
-static const float BULBS[8][2] = {{20, 64}, {71, 69}, {122, 72}, {174, 77}, {225, 76}, {276, 75}, {328, 68}, {381, 43}};
 
 static float corn_rnd(int i, int k) {
     unsigned x = (unsigned)(i * 7919 + k * 104729 + 13);
@@ -85,16 +81,14 @@ static float corn_rnd(int i, int k) {
     return (float)(x % 1000u) / 1000.0f;
 }
 
-static float corn_at(int i) { return CORN_FROM + FALL + (TV_AT - 0.24f - CORN_FROM - FALL) * ((float)i + 0.6f * corn_rnd(i, 0)) / CORNS; }
-
 static void sounds(float before) {
 #define CUE(at, sfx) \
     if (before < (at) && s_t >= (at)) sfx_play(sfx)
     CUE(LAMP_AT, SFX_LAMP);
-    CUE(corn_at(0) - 0.06f, SFX_POUR);
     CUE(TV_AT, SFX_TV);
-    CUE(LOGO_AT + 0.28f, SFX_INTRO);
+    CUE(LOGO_AT + LAND - 0.05f, SFX_INTRO);
 #undef CUE
+    if (before < LOGO_AT + LAND && s_t >= LOGO_AT + LAND) s_corn = 0;
 }
 
 // ---- keep watching ---------------------------------------------------------------------------------
@@ -178,7 +172,8 @@ static void build_labels(void) {
     } else {
         label_make(&s_name[B_WATCH], s_buf, F_HUGE, "Watch", 280, 1);
         const VideoItem* v = home_newest();
-        if (v && v->channel[0]) snprintf(t, sizeof t, "Newest: %s", v->channel);
+        if (g_server.checked && !g_server.online) snprintf(t, sizeof t, "%s", offline_saved_count() ? "Your downloads play without the PC" : "Your PC isn't answering");
+        else if (v && v->channel[0]) snprintf(t, sizeof t, "Newest: %s", v->channel);
         else snprintf(t, sizeof t, "What's new from your channels");
         label_make(&s_sub[B_WATCH], s_buf, F_META, t, 276, 1);
     }
@@ -186,8 +181,8 @@ static void build_labels(void) {
     label_make(&s_sub[B_KEEP], s_buf, F_SMALL, s_have_keep ? s_keep.title : "What you watched", 130, 1);
     label_make(&s_name[B_SEARCH], s_buf, F_TITLE, "Search", 132, 1);
     label_make(&s_sub[B_SEARCH], s_buf, F_SMALL, "All of YouTube", 130, 1);
-    label_make(&s_name[B_LATER], s_buf, F_HEAD, "Watch later", 90, 1);
-    label_make(&s_name[B_DOWNLOADS], s_buf, F_HEAD, "Downloads", 90, 1);
+    label_make(&s_name[B_AWARDS], s_buf, F_HEAD, "Achievements", 112, 1);
+    label_make(&s_name[B_ROOMS], s_buf, F_HEAD, "Rooms", 80, 1);
     label_make(&s_name[B_SETTINGS], s_buf, F_HEAD, "Settings", 90, 1);
     label_make(&s_version, s_buf, F_SMALL, APP_VERSION, 60, 1);
     label_make(&s_key_l, s_buf, F_SMALL, "L", 20, 1);
@@ -206,7 +201,7 @@ static void build_labels(void) {
         s_chip_dl.valid = false;
     }
     bool go = ready_to_watch();
-    s_menu.r[B_SEARCH].ok = s_menu.r[B_LATER].ok = go;
+    s_menu.r[B_SEARCH].ok = go;
     s_menu.r[B_KEEP].ok = go || s_have_keep;
 }
 
@@ -230,11 +225,9 @@ static void build_panel(void) {
     s_upd_for = (int)up->build;
     if (!s_upd_buf) s_upd_buf = C2D_TextBufNew(512);
     C2D_TextBufClear(s_upd_buf);
-    char t[64];
-    snprintf(t, sizeof t, "Version %s is ready", up->version);
-    label_make(&s_up_title, s_upd_buf, F_LARGE, up->version[0] ? t : "A new version is ready", 268, 1);
-    label_make(&s_up_notes, s_upd_buf, F_BODY, up->notes[0] ? up->notes : "It's installed. Restarting takes a moment.", 264, 4);
-    label_make(&s_up_keep, s_upd_buf, F_META, "Your settings and downloads stay.", 264, 1);
+    label_make(&s_up_title, s_upd_buf, F_LARGE, "A new version is ready!", 268, 1);
+    label_make(&s_up_notes, s_upd_buf, F_BODY, up->notes[0] ? up->notes : "It only takes a moment to restart.", 264, 4);
+    label_make(&s_up_keep, s_upd_buf, F_META, "Your downloads and achievements are safe.", 264, 1);
     label_make(&s_up_later, s_upd_buf, F_TITLE, "Later", 90, 1);
     label_make(&s_up_go, s_upd_buf, F_TITLE, "Restart now", 150, 1);
 }
@@ -253,10 +246,10 @@ static void build_line(void) {
     } else {
         switch (up->state) {
             case UPD_CHECKING: snprintf(t, sizeof t, "Looking for a new version"); break;
-            case UPD_DOWNLOADING: snprintf(t, sizeof t, "Getting version %s: %d%%", up->version, (int)(up->progress * 100)); break;
-            case UPD_READY: snprintf(t, sizeof t, "Version %s is ready. Press to restart", up->version); break;
+            case UPD_DOWNLOADING: snprintf(t, sizeof t, "Getting the new version: %d%%", (int)(up->progress * 100)); break;
+            case UPD_READY: snprintf(t, sizeof t, "An update is ready! Press to install it"); break;
             case UPD_CURRENT: snprintf(t, sizeof t, "%s", on ? "Up to date. Press to check again" : "You have the newest version"); break;
-            case UPD_FAILED: snprintf(t, sizeof t, "%s", on ? "Press to look for updates again" : "Couldn't look for updates"); break;
+            case UPD_FAILED: snprintf(t, sizeof t, "%s", on ? "Press to look again" : up->error[0] ? up->error : "Couldn't look for updates"); break;
             case UPD_OFF: snprintf(t, sizeof t, "Updates work once it's installed"); break;
             default: snprintf(t, sizeof t, "Check for updates"); break;
         }
@@ -277,9 +270,9 @@ static void enter(void) {
         menu_add(&s_menu, 10, 38, 300, 60);
         menu_add(&s_menu, 10, 103, 147, 50);
         menu_add(&s_menu, 163, 103, 147, 50);
-        menu_add(&s_menu, 10, 158, 96, 46);
-        menu_add(&s_menu, 112, 158, 96, 46);
-        menu_add(&s_menu, 214, 158, 96, 46);
+        menu_add(&s_menu, 10, 158, 122, 46);
+        menu_add(&s_menu, 138, 158, 76, 46);
+        menu_add(&s_menu, 220, 158, 90, 46);
         menu_add(&s_menu, 10, 209, 300, 27);
         menu_focus(&s_menu, B_WATCH);
         menu_init(&s_upd);
@@ -301,7 +294,7 @@ static void press(int i) {
             sfx_play(SFX_SELECT);
             if (!config_has_server()) app_curtain(&SCREEN_SETUP, NULL);
             else if (!config_is_paired()) setup_open_pairing();
-            else home_open(HOME_SUBS);
+            else home_open(g_server.checked && !g_server.online && offline_saved_count() ? HOME_DOWNLOADS : HOME_SUBS);
             break;
         case B_KEEP:
             sfx_play(SFX_SELECT);
@@ -310,8 +303,8 @@ static void press(int i) {
             else player_screen_open(&s_keep);
             break;
         case B_SEARCH: sfx_play(SFX_SELECT); home_open(HOME_SEARCH); break;
-        case B_LATER: sfx_play(SFX_SELECT); home_open(HOME_LATER); break;
-        case B_DOWNLOADS: sfx_play(SFX_SELECT); home_open(HOME_DOWNLOADS); break;
+        case B_AWARDS: sfx_play(SFX_SELECT); you_open(YOU_AWARDS); break;
+        case B_ROOMS: sfx_play(SFX_SELECT); you_open(YOU_ROOMS); break;
         case B_SETTINGS: sfx_play(SFX_SELECT); settings_open(&SCREEN_TITLE); break;
         case B_LINE:
             if (player_mini_active()) {
@@ -328,10 +321,36 @@ static void press(int i) {
     }
 }
 
+// What's on the room's screen: the video that's playing, else the one to go on with, else the newest.
+static Thumb s_tv;
+static unsigned s_tv_gen;
+static char s_tv_id[16];
+
+static void tv_tick(void) {
+    const VideoItem* v = s_have_keep ? &s_keep : ready_to_watch() ? home_newest() : NULL;
+    const char* id = player_mini_active() ? player_mini_id() : v ? v->id : "";
+    if (id[0] && strcmp(id, s_tv_id) != 0) {
+        snprintf(s_tv_id, sizeof s_tv_id, "%s", id);
+        thumb_release(&s_tv);
+        s_tv_gen++;
+        ThumbReq r = {&s_tv, &s_tv_gen, "", TV_W, TV_H, false};
+        memcpy(r.id, s_tv_id, sizeof r.id);
+        thumb_fetch_batch(&r, 1, Q_HERO);
+    }
+    room_light(s_tv.state == THUMB_READY ? s_tv.pal : NULL);
+    // Keep watching is likely to be pressed: it gets ready, once the title has been up for a moment.
+    static char ready_for[16];
+    if (s_have_keep && !s_keep_offline && !opening() && s_idle > 1.2f && g_server.online && strcmp(ready_for, s_keep.id) != 0 &&
+        player_prepare(s_keep.id, player_pick_quality(), ""))
+        snprintf(ready_for, sizeof ready_for, "%s", s_keep.id);
+}
+
 static void update(const Input* in, float dt) {
     s_idle += dt;
+    s_corn += dt;
+    tv_tick();
     if (opening()) {
-        if (!pics_done() && s_t >= LOADED) {  // one a frame: the room is dark and nothing moves yet
+        if (!pics_done() && s_t >= LOADED) {  // the room is dark and nothing moves yet
             pics_load_next();
             return;
         }
@@ -340,7 +359,7 @@ static void update(const Input* in, float dt) {
         if (!pics_done() && s_t > LOADED) s_t = LOADED;
         sounds(before);
         bool skip = in->touch_began || (in->down & (KEY_A | KEY_B | KEY_X | KEY_Y | KEY_START | KEY_SELECT));
-        if (pics_done() && (skip || s_t >= (s_to_lists ? LOGO_AT + 0.8f : END_AT))) {
+        if (pics_done() && (skip || s_t >= (s_to_lists ? LOGO_AT + 0.9f : END_AT))) {
             s_t = END_AT;
             s_opened = true;
             if (s_to_lists) home_open(HOME_LAST);
@@ -386,78 +405,61 @@ static void update(const Input* in, float dt) {
 
 // ---- top screen ------------------------------------------------------------------------------------
 
-static float ramp(float a, float b) {
-    float k = (s_t - a) / (b - a);
-    return k < 0 ? 0 : (k > 1 ? 1 : k);
-}
-
+// Popcorn flies out from behind the name when it lands, and falls past everything.
 static void draw_corn(void) {
-    if (s_t < CORN_FROM || s_t > TV_AT + 0.4f) return;
+    if (s_corn > 1.9f || g_config.reduce_motion || !pic_ready(PIC_BITS)) return;
     for (int i = 0; i < CORNS; i++) {
-        float k = 1.0f - (corn_at(i) - s_t) / FALL;  // 0 at the top .. 1 landed
-        if (k < 0 || k > 1) continue;
-        float x1 = MOUTH_X0 + 4 + (MOUTH_X1 - MOUTH_X0 - 8) * corn_rnd(i, 1), x0 = x1 + (corn_rnd(i, 2) - 0.5f) * 26;
-        float y1 = MOUTH_Y - 24.0f * ramp(FILL_AT[0], FILL_AT[3]);
-        float x = x0 + (x1 - x0) * k, y = -14 + (y1 + 14) * k * k;
-        C2D_Image img = pic_image(PIC_BITS, pic_bits_kernel0_idx + i % 4);
-        C2D_DrawImageAtRotated(img, x, y, 0.5f, (corn_rnd(i, 3) * 2 - 1) * 5.0f * k + i, NULL, 1.0f, 1.0f);
+        float t = s_corn - 0.10f * corn_rnd(i, 5);
+        if (t < 0) continue;
+        float side = corn_rnd(i, 1) * 2 - 1, x = 200 + side * 120 + side * t * (40 + 120 * corn_rnd(i, 2));
+        float y = 44 - (90 + 170 * corn_rnd(i, 3)) * t + 0.5f * 640 * t * t;
+        if (y > TOP_H + 14) continue;
+        float k = 0.75f + 0.55f * corn_rnd(i, 6);
+        C2D_DrawImageAtRotated(pic_image(PIC_BITS, pic_bits_kernel0_idx + i % 5), x, y, 0.5f, (corn_rnd(i, 4) * 2 - 1) * 7.0f * t + (float)i, NULL, k, k);
     }
 }
 
-// The bulbs on the wall breathe a little.
-static void twinkle(float alpha) {
-    for (int i = 0; i < 8; i++) {
-        float a = 0.10f + 0.12f * sinf(g_time * (0.7f + 0.11f * (float)i) + (float)i * 1.9f);
-        if (a > 0) draw_shadow(BULBS[i][0] - 6, BULBS[i][1] - 6, 12, 12, 1.0f, col_fade(0xFF90D8FFu, a * alpha));
-    }
-}
-
-static void draw_scene(void) {
-    if (!pic_ready(PIC_LAMP) || s_t < LAMP_AT) {
-        pic_draw(PIC_DARK, 0, 0, 0, 1);
+// The picture on the room's screen. While the set wakes up: a bright line, opening up into it.
+static void draw_picture(float x, float y, float w, float h) {
+    if (player_mini_active()) {
+        player_mini_picture(x, y, w, h);
         return;
     }
-    float on = ramp(TV_AT + 0.10f, TV_AT + 0.42f);
+    float on = s_opened ? 1.0f : ramp(TV_AT + 0.16f, TV_AT + 0.60f);
+    float fade = s_tv.state == THUMB_READY ? fminf(1.0f, (g_time - s_tv.shown_at) / 0.35f) : 0.0f;
+    if (fade < 1.0f) {
+        draw_rect_vgrad(x, y, w, h, 0xFF6E5A1Eu, 0xFF3A2410u);
+        draw_shadow(x + w * 0.25f, y + h * 0.2f, w * 0.5f, h * 0.6f, 1.6f, 0x60E0D090u);
+        draw_icon(ui_ic_play_idx, x + w * 0.5f - 18, y + h * 0.5f - 18, 36, 0xE8FFFFFFu);
+    }
+    if (fade > 0.0f) draw_image(thumb_image(&s_tv), x, y, w, h, fade);
     if (on < 1.0f) {
-        // The lamp catches with one small flicker.
-        float lit = s_t < LAMP_AT + 0.05f ? 0.75f : s_t < LAMP_AT + 0.09f ? 0.45f : ramp(LAMP_AT - 0.05f, LAMP_AT + 0.22f);
-        if (lit < 1.0f) pic_draw(PIC_DARK, 0, 0, 0, 1);
-        pic_draw(PIC_LAMP, 0, 0, 0, lit);
-        int full = -1;
-        for (int i = 0; i < 4; i++)
-            if (s_t >= FILL_AT[i]) full = i;
-        draw_corn();
-        if (full >= 0) {
-            float k = full > 0 ? ramp(FILL_AT[full], FILL_AT[full] + 0.07f) : 1.0f;
-            if (k < 1.0f) pic_draw(PIC_BITS, pic_bits_fill1_idx + full - 1, FILL_X, FILL_Y, 1);
-            pic_draw(PIC_BITS, pic_bits_fill1_idx + full, FILL_X, FILL_Y, k);
-            if (full < 3) draw_corn();  // the next ones fall in front of what's in it already
-        }
+        float ww = w * fminf(1.0f, (s_t - TV_AT) / 0.10f), hh = fminf(h, 2.0f + h * 1.1f * ramp(TV_AT + 0.09f, TV_AT + 0.24f));
+        if (hh < h) draw_rect(x, y, w, h, 0xFF000000u);
+        draw_rect(x + (w - ww) * 0.5f, y + (h - hh) * 0.5f, ww, hh, col_fade(0xFFFFFAF0u, 1.0f - on));
     }
-    // The television: a bright line, opening up into the picture.
-    if (s_t >= TV_AT && on < 1.0f) {
-        float w = 78.0f * fminf(1.0f, (s_t - TV_AT) / 0.10f), h = 2.0f + 60.0f * ramp(TV_AT + 0.08f, TV_AT + 0.22f);
-        float cx = TUBE_X, cy = TUBE_Y;
-        draw_shadow(cx - w * 0.5f, cy - h * 0.5f, w, h, 0.8f, col_fade(0xFFF0E890u, 0.7f * (1.0f - on)));
-        draw_rrect(cx - w * 0.5f, cy - h * 0.5f, w, h, h * 0.3f, col_fade(0xFFFFFFF0u, 1.0f - on * 0.6f));
-    }
-    pic_draw(PIC_ON, 0, 0, 0, on);
-    if (on >= 1.0f && !g_config.reduce_motion) twinkle(1.0f);
 }
 
 static void draw_top(void) {
-    draw_rect(0, 0, TOP_W, TOP_H, 0xFF000000u);
-    draw_scene();
-    float k = (s_t - LOGO_AT) / 0.30f;
+    float lamps = 1.0f, screen = 1.0f;
+    if (opening()) {
+        // The lamps catch with one small flicker. Before them there's just enough light to see there's a room.
+        lamps = s_t < LAMP_AT ? 0.07f : s_t < LAMP_AT + 0.05f ? 0.75f : s_t < LAMP_AT + 0.09f ? 0.40f : 0.40f + 0.60f * ramp(LAMP_AT + 0.09f, LAMP_AT + 0.34f);
+        lamps *= fminf(1.0f, s_t / 0.28f);
+        screen = s_t < TV_AT ? 0.0f : 0.35f + 0.65f * ramp(TV_AT + 0.08f, TV_AT + 0.30f);
+    }
+    room_draw_title(lamps, screen, draw_picture);
+    draw_shadow(84, 22, TOP_W - 168, 28, 1.6f, col_fade(0xFF000000u, 0.50f * ramp(LOGO_AT, LOGO_AT + LAND)));  // the name stands out in any room
+    float k = (s_t - LOGO_AT) / LAND;
     if (k > 0 && pic_ready(PIC_BITS)) {
-        float s = k < 1 ? 1.5f - 0.5f * (1 - (1 - k) * (1 - k)) : 1.0f, since = s_t - LOGO_AT - 0.30f;
+        float s = k < 1 ? 1.5f - 0.5f * (1 - (1 - k) * (1 - k)) : 1.0f, since = s_t - LOGO_AT - LAND;
         if (since > 0 && since < 0.25f) s = 1 - 0.05f * sinf(since / 0.25f * 3.14159f);
         C2D_Image img = pic_image(PIC_BITS, pic_bits_logo_idx);
         float w = img.subtex->width * s, h = img.subtex->height * s;
         float bob = opening() || g_config.reduce_motion ? 0.0f : sinf(s_idle * 1.1f) * 1.3f;
-        draw_image(img, (TOP_W - w) * 0.5f, 38 + bob - h * 0.5f, w, h, k < 0.5f ? k * 2 : 1);
+        draw_image(img, (TOP_W - w) * 0.5f, 36 + bob - h * 0.5f, w, h, k < 0.5f ? k * 2 : 1);
     }
-    if (s_t < 0.28f) draw_rect(0, 0, TOP_W, TOP_H, (u32)(255.0f * (1.0f - s_t / 0.28f)) << 24);  // out of the dark
+    draw_corn();
     if (!opening()) label_draw_light(&s_version, TOP_W - 8 - s_version.w, TOP_H - 4 - s_version.h, TH_LIGHT_SOFT);
 }
 
@@ -476,7 +478,7 @@ static void draw_line(float dy) {
     const NavRect* r = &s_menu.r[B_LINE];
     float lit = fmaxf(0.0f, fminf(1.0f, s_menu.lit[B_LINE].x)), y = r->y + dy;
     const UpdateInfo* up = update_info();
-    if (line_lit()) lit = fmaxf(lit, 0.75f + 0.25f * sinf(g_time * 3.0f));
+    if (line_lit()) lit = fmaxf(lit, 0.91f + 0.09f * sinf(g_time * 3.0f));
     if (lit > 0.02f) {
         draw_chip(r->x, y, r->w, r->h, 10);
         float old = draw_alpha();
@@ -507,7 +509,7 @@ static void draw_panel(void) {
 }
 
 static void draw_bottom(void) {
-    backdrop_fill(false);
+    room_draw_table(0, 0, BOT_W, BOT_H, 1, 1);
     if (s_t < MENU_AT || s_to_lists) {  // the opening: only the table, as dark as the room
         float lamp = ramp(LAMP_AT, LAMP_AT + 0.2f), in = fminf(1.0f, s_t / 0.28f);
         draw_rect(0, 0, BOT_W, BOT_H, (u32)(255.0f * (1.0f - in * (0.14f + 0.52f * lamp))) << 24);
@@ -531,5 +533,7 @@ static void draw_bottom(void) {
     draw_line((1 - in) * 264);
     if (panel_shown()) draw_panel();
 }
+
+bool title_ready(void) { return !opening(); }
 
 const Screen SCREEN_TITLE = {enter, NULL, update, draw_top, draw_bottom};
