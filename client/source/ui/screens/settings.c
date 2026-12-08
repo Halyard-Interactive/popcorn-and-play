@@ -400,7 +400,7 @@ static void build_top(void) {
     static const char* const C[8][2] = {
         {"App", "Popcorn & Play " APP_VERSION ", by Soft apps"}, {"Sounds", "Fission9, misjoc, Kenney, FOSSarts,"}, {"", "spitefuloctopus, D. D. Teoli Jr., ezwa"},
         {"Lettering", "Fredoka"},                                {"Materials", "Poly Haven"},                       {"Videos", "yt-dlp, FFmpeg, SponsorBlock"},
-        {"More", "github.com/ShadowsDistant/"},                  {"", "popcorn-and-play"},
+        {"More", "github.com/Halyard-Interactive/"},                  {"", "popcorn-and-play"},
     };
     for (int i = 0; i < 8; i++) {
         if (C[i][0][0]) label_make(&s_credit[i][0], s_top_buf, F_META, C[i][0], 80, 1);

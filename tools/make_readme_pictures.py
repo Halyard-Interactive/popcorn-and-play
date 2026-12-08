@@ -19,7 +19,7 @@ sys.path.insert(0, str(ROOT / "tools" / "brand"))
 import make_brand as brand  # noqa: E402
 
 OUT = ROOT / "images"
-APP_CIA = "https://github.com/ShadowsDistant/popcorn-and-play/releases/latest/download/PopcornPlay.cia"
+APP_CIA = "https://github.com/Halyard-Interactive/popcorn-and-play/releases/latest/download/PopcornPlay.cia"
 Z = 2  # screens at twice their size
 WIDTH = 592  # of a console in the finished picture
 SHOTS = ("title", "lists", "listening", "details", "saving", "settings", "stats", "achievements")

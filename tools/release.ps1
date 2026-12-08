@@ -12,7 +12,7 @@
 param([switch]$Publish, [switch]$SkipBuild)
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
-$repo = "ShadowsDistant/popcorn-and-play"
+$repo = "Halyard-Interactive/popcorn-and-play"
 $out = "$root\dist\release"
 
 $version = (Select-String -Path "$root\client\Makefile" -Pattern '^APP_VERSION\s*:=\s*(\S+)').Matches[0].Groups[1].Value

@@ -28,7 +28,7 @@ import httpx
 from . import __version__, db, installer
 from .config import FROZEN, settings
 
-RELEASES = "https://github.com/ShadowsDistant/popcorn-and-play/releases"
+RELEASES = "https://github.com/Halyard-Interactive/popcorn-and-play/releases"
 LATEST = RELEASES + "/latest/download/latest.json"
 APP_CIA = RELEASES + "/latest/download/PopcornPlay.cia"  # what the install code points at: always the newest
 

@@ -3,9 +3,9 @@
 Popcorn & Play is a YouTube app for the New Nintendo 3DS. A small program on your Windows PC fetches each video and converts it for the 3DS, which decodes it in hardware. You get your own subscriptions, history and Watch Later, at up to 60 frames a second on the top screen.
 
 <p align="center">
-  <a href="https://github.com/ShadowsDistant/popcorn-and-play/releases/latest/download/PopcornPlay.cia">Download</a> &nbsp;·&nbsp;
+  <a href="https://github.com/Halyard-Interactive/popcorn-and-play/releases/latest/download/PopcornPlay.cia">Download</a> &nbsp;·&nbsp;
   <a href="#install">Install</a> &nbsp;·&nbsp;
-  <a href="https://github.com/ShadowsDistant/popcorn-and-play/releases">What's new</a>
+  <a href="https://github.com/Halyard-Interactive/popcorn-and-play/releases">What's new</a>
 </p>
 
 <p align="center">
@@ -23,11 +23,11 @@ You need a New 3DS, New 3DS XL or New 2DS XL with [custom firmware](https://3ds.
 1. On the console, open FBI and choose Remote Install, then Scan QR Code.
 2. Point the camera at the code on this page.
 3. Press A when FBI asks. The app appears on the HOME Menu.
-4. On the PC, download [PopcornPlayServer.exe](https://github.com/ShadowsDistant/popcorn-and-play/releases/latest/download/PopcornPlayServer.exe) and run it. The dashboard opens in your browser. Later you can reach it by double-clicking the icon by the clock.
+4. On the PC, download [PopcornPlayServer.exe](https://github.com/Halyard-Interactive/popcorn-and-play/releases/latest/download/PopcornPlayServer.exe) and run it. The dashboard opens in your browser. Later you can reach it by double-clicking the icon by the clock.
 5. Open Popcorn & Play on the 3DS and press Get started. Type the address the dashboard shows, then the pairing code.
 6. To see your own channels, sign in under YouTube account on the dashboard, or in Settings on the 3DS. You enter a short code at google.com/device, so your password never goes near the app.
 
-The code always installs the newest version. Without a camera, copy [PopcornPlay.cia](https://github.com/ShadowsDistant/popcorn-and-play/releases/latest/download/PopcornPlay.cia) to the SD card and install it from FBI's SD menu.
+The code always installs the newest version. Without a camera, copy [PopcornPlay.cia](https://github.com/Halyard-Interactive/popcorn-and-play/releases/latest/download/PopcornPlay.cia) to the SD card and install it from FBI's SD menu.
 
 The PC program isn't signed, so Windows may say it doesn't recognize it. Choose More info, then Run anyway. When Windows asks about the network, allow it, including on public networks, because home Wi-Fi is often listed as public.
 
@@ -122,7 +122,7 @@ If you sign in, likes, subscriptions and what you watch go to your own YouTube a
 
 **Videos stopped loading.** YouTube changes often. The PC program looks for a newer yt-dlp a few times a day and starts using it when no 3DS is on. The dashboard has a button for it under Helpers.
 
-**Something else.** [Open an issue](https://github.com/ShadowsDistant/popcorn-and-play/issues) and say which console you have, what you were doing, and the version shown on the title screen.
+**Something else.** [Open an issue](https://github.com/Halyard-Interactive/popcorn-and-play/issues) and say which console you have, what you were doing, and the version shown on the title screen.
 
 ## Building it
 
@@ -144,6 +144,6 @@ For the 3DS app you need [devkitPro](https://devkitpro.org/wiki/Getting_Started)
 
 ---
 
-Made by Halyard Interactive, who also make [Deeds & Dice](https://github.com/ShadowsDistant/deeds-and-dice) and [Sizzle & Fizz](https://github.com/ShadowsDistant/sizzle-and-fizz).
+Made by Halyard Interactive, who also make [Deeds & Dice](https://github.com/Halyard-Interactive/deeds-and-dice) and [Sizzle & Fizz](https://github.com/Halyard-Interactive/sizzle-and-fizz).
 
 This is homebrew, and a fan project. It has nothing to do with YouTube, Google or Nintendo. Fetching videos this way is against YouTube's terms of service, so keep it to yourself and don't offer your PC to strangers.

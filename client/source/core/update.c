@@ -16,7 +16,7 @@
 #include "offline.h"
 
 #ifndef UPDATE_FROM
-#define UPDATE_FROM "https://github.com/ShadowsDistant/popcorn-and-play/releases"
+#define UPDATE_FROM "https://github.com/Halyard-Interactive/popcorn-and-play/releases"
 #endif
 #define LATEST UPDATE_FROM "/latest/download/latest.json"
 
