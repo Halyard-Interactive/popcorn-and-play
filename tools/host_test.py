@@ -57,9 +57,23 @@ def held_services() -> list[str]:
     return bad
 
 
+def freed_socket_memory() -> list[str]:
+    """What socInit was given stays the socket service's: freeing it can crash the console, and no emulator shows it."""
+    bad = []
+    for path in sorted(SRC.rglob("*.c")):
+        text = re.sub(r"//[^\n]*", "", path.read_text(encoding="utf-8"))
+        for buf in sorted(set(re.findall(r"\bsocInit\(\s*(\w+)", text))):
+            if re.search(rf"\bfree\(\s*{buf}\s*\)", text):
+                bad.append(f"{path.relative_to(ROOT).as_posix()} frees {buf}")
+    return bad
+
+
 def main() -> int:
     if bad := held_services():
         print("services the HOME menu would have to wait for:", *bad, sep="\n  ")
+        return 1
+    if bad := freed_socket_memory():
+        print("memory lent to the socket service:", *bad, sep="\n  ")
         return 1
     OUT.mkdir(parents=True, exist_ok=True)
     exe = OUT / ("host_tests.exe" if sys.platform == "win32" else "host_tests")

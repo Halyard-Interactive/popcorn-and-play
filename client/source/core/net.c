@@ -26,7 +26,10 @@ struct NetCtx {
     float quiet_ms;    // the longest wait for the first byte
 };
 
+// Lent to the console's socket service, and the app can't touch it meanwhile. The service may hold on to it
+// a little after socExit, and free() writes into what it frees: a crash. So it's never freed. It goes with the app.
 static u32* s_soc_buf;
+static bool s_soc;
 static LightLock s_lock;
 static char s_base[96];    // home network: http://ip:port
 static char s_remote[136]; // internet: https://name (a tunnel), or empty
@@ -179,11 +182,8 @@ bool net_global_init(void) {
     s_soc_buf = memalign(0x1000, SOC_BUFFER_SIZE);
     if (!s_soc_buf) return false;
     Result rc = socInit(s_soc_buf, SOC_BUFFER_SIZE);
-    if (R_FAILED(rc)) {
-        free(s_soc_buf);
-        s_soc_buf = NULL;
-        return false;
-    }
+    s_soc = R_SUCCEEDED(rc);
+    if (!s_soc) return false;
     static u8 a[32], b[32];
     for (int i = 0; i < 25; i++) {  // busy for a moment: half a second at most
         rc = random_draw(a, sizeof a);
@@ -209,11 +209,8 @@ void net_global_exit(void) {
     s_share = NULL;
     curl_global_cleanup();
     s_random = false;
-    if (s_soc_buf) {
-        socExit();
-        free(s_soc_buf);
-        s_soc_buf = NULL;
-    }
+    if (s_soc) socExit();
+    s_soc = false;
 }
 
 NetCtx* net_ctx_new(void) {

@@ -73,6 +73,7 @@ This adds a check that refuses commits with an email address, a home network add
 
 - The HOME Menu uses the backlight service `gsp::Lcd`, which takes very few users at once. An app that keeps it open can leave the HOME Menu waiting. Open it for one call and close it again.
 - Working out a secure connection can take the 3DS seconds, and the HOME Menu waits until the app lets go. So the long sums look up now and then whether HOME was pressed, and stop.
+- The memory given to `socInit` belongs to the console's socket service, perhaps for a moment longer than `socExit`. Freeing it can crash the console, and emulators don't show it.
 - `Logo: Homebrew` in the `.rsf` has to stay. Without a logo the HOME Menu refuses to start the app and says the SD card was removed.
 - `ReleaseKernelMinor` has to be 46 or higher. Below that the linear heap sits where the video decoder can't read.
 - The CIA installer wants large blocks, so updates are saved to the SD card first.
