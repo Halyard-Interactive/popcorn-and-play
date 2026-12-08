@@ -9,6 +9,7 @@ Run: python tools/host_test.py
 
 from __future__ import annotations
 
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -30,7 +31,34 @@ PURE = [
 ]
 
 
+# System services the HOME menu needs as well. An app that keeps one open can leave the HOME menu
+# waiting: the console looks frozen, or HOME takes seconds (0.9.0 to 0.12.2 and 1.0.3). So each is
+# opened and closed within one function, and these two not at all outside the place named.
+SHARED = ["gspLcd", "sslc", "ndmu", "am", "mcuHwc", "news", "ptmu", "ptmSysm", "ac", "cfgu", "httpc", "nwmExt", "frd", "boss"]
+ONLY_IN = {"sslc": "random_draw", "ndmu": None}
+
+
+def held_services() -> list[str]:
+    bad = []
+    for path in sorted(SRC.rglob("*.c")):
+        text = re.sub(r"//[^\n]*", "", path.read_text(encoding="utf-8"))
+        for fn in re.finditer(r"^\w[^;{}\n]*?(\w+)\([^;{}]*\)\s*\{\n(.*?)^\}", text, re.M | re.S):
+            name, body = fn.groups()
+            for s in SHARED:
+                if not re.search(rf"\b{s}Init\(", body):
+                    continue
+                where = f"{path.relative_to(ROOT).as_posix()}: {name}()"
+                if s in ONLY_IN and name != ONLY_IN[s]:
+                    bad.append(f"{where} opens {s}, which belongs in {ONLY_IN[s] or 'no function'}")
+                elif not re.search(rf"\b{s}Exit\(", body):
+                    bad.append(f"{where} opens {s} and doesn't close it")
+    return bad
+
+
 def main() -> int:
+    if bad := held_services():
+        print("services the HOME menu would have to wait for:", *bad, sep="\n  ")
+        return 1
     OUT.mkdir(parents=True, exist_ok=True)
     exe = OUT / ("host_tests.exe" if sys.platform == "win32" else "host_tests")
     cmd = [

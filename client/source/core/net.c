@@ -90,8 +90,40 @@ static CURLcode transfer_run(CURL* c) {
 
 #define CA_BUNDLE "romfs:/cacert.pem"  // Mozilla's roots (curl.se), for https tunnels
 
+// The console's own random numbers (ssl:C), which the encryption's keys are made from. The service is
+// open only while one is drawn: 1.0.3 kept it open all the time, and the HOME menu came up late or never.
+static LightLock s_random_lock;
+
+Result __real_sslcGenerateRandomData(u8* buf, u32 size);
+
+static Result random_draw(u8* buf, u32 size) {
+    LightLock_Lock(&s_random_lock);
+    srvSetBlockingPolicy(true);  // for this thread: busy means an error, not a wait
+    Result rc = sslcInit(0);
+    srvSetBlockingPolicy(false);
+    if (R_SUCCEEDED(rc)) {
+        rc = __real_sslcGenerateRandomData(buf, size);
+        sslcExit();
+    }
+    LightLock_Unlock(&s_random_lock);
+    return rc;
+}
+
+// mbedtls calls sslcGenerateRandomData for its keys without opening the service, and doesn't look at the
+// result: the keys could be guessed. The linker sends that call here (--wrap in the Makefile). It never
+// comes back without random numbers, and waits while the HOME menu is up. Nothing gets this far when the
+// first try at the start failed (see unsafe).
+Result __wrap_sslcGenerateRandomData(u8* buf, u32 size) {
+    for (;;) {
+        bool wait = s_hold && threadGetCurrent();  // never the main thread (NULL)
+        if (!wait && R_SUCCEEDED(random_draw(buf, size))) return 0;
+        svcSleepThread(20 * 1000 * 1000);
+    }
+}
+
 bool net_global_init(void) {
     LightLock_Init(&s_lock);
+    LightLock_Init(&s_random_lock);
     s_soc_buf = memalign(0x1000, SOC_BUFFER_SIZE);
     if (!s_soc_buf) return false;
     Result rc = socInit(s_soc_buf, SOC_BUFFER_SIZE);
@@ -100,24 +132,20 @@ bool net_global_init(void) {
         s_soc_buf = NULL;
         return false;
     }
-    // The console's own random numbers, which the encryption's keys are made from. mbedtls asks this
-    // service for them but neither opens it nor notices when it isn't there: the keys could be guessed.
-    rc = sslcInit(0);
-    s_random = R_SUCCEEDED(rc);
-    if (s_random) {
-        static u8 a[32], b[32];
-        rc = sslcGenerateRandomData(a, sizeof a);
-        if (R_SUCCEEDED(rc)) rc = sslcGenerateRandomData(b, sizeof b);
-        s_random = R_SUCCEEDED(rc) && memcmp(a, b, sizeof a) != 0;
-        if (!s_random) sslcExit();
+    static u8 a[32], b[32];
+    for (int i = 0; i < 25; i++) {  // busy for a moment: half a second at most
+        rc = random_draw(a, sizeof a);
+        if (R_SUCCEEDED(rc)) rc = random_draw(b, sizeof b);
+        if (R_SUCCEEDED(rc)) break;
+        svcSleepThread(20 * 1000 * 1000);
     }
+    s_random = R_SUCCEEDED(rc) && memcmp(a, b, sizeof a) != 0;
     log_printf(s_random ? "net: random numbers from the console" : "net: no random numbers (0x%08lX), so no secure connections", (unsigned long)rc);
     return curl_global_init(CURL_GLOBAL_DEFAULT) == CURLE_OK;
 }
 
 void net_global_exit(void) {
     curl_global_cleanup();
-    if (s_random) sslcExit();
     s_random = false;
     if (s_soc_buf) {
         socExit();

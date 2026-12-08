@@ -462,6 +462,7 @@ static void meter_draw(void) {
 // back and playback pauses; the watchdog knows the wait is on purpose.
 static aptHookCookie s_apt_cookie, s_apt_last;
 static dspHookCookie s_dsp_before, s_dsp_after;
+static u64 s_home_left, s_home_back;  // the last HOME trip, told to the PC once it's over
 
 static void apt_hook(APT_HookType hook, void* param) {
     (void)param;
@@ -476,7 +477,10 @@ static void apt_hook(APT_HookType hook, void* param) {
                                                                                                : "going to the HOME menu");
             // The HOME menu (or another system applet) gets the console to itself: our transfers stop
             // and wait (a flag; nothing waits here). Sleep and the keyboard keep them.
-            if (hook == APTHOOK_ONSUSPEND && !keyboard) net_hold(true);
+            if (hook == APTHOOK_ONSUSPEND && !keyboard) {
+                net_hold(true);
+                s_home_left = osGetTime();
+            }
             // Only flags and system calls from here on: the system may already have frozen our other
             // threads (one could be holding a lock), so nothing waits on them but a short look at
             // whether they stepped away from the hardware. The pause happens after the return.
@@ -497,6 +501,7 @@ static void apt_hook(APT_HookType hook, void* param) {
         case APTHOOK_ONWAKEUP:
             watchdog_home(HOME_NONE, hook == APTHOOK_ONWAKEUP ? "awake again" : "back in the app");
             net_hold(false);
+            if (s_home_left) s_home_back = osGetTime();
             backdrop_invalidate();
             ambient_reset();
             player_screen_resume();
@@ -567,6 +572,10 @@ void app_update(const Input* in, float dt) {
         s_prev = NULL;
     }
     if (g_time >= s_next_health) app_check_server();
+    if (s_home_back) {
+        log_printf("home: went to the HOME menu and came back after %.1f s", (double)(s_home_back - s_home_left) / 1000.0);
+        s_home_left = s_home_back = 0;
+    }
     stats_tick();
     devsync_tick(g_server.online, s_screen == &SCREEN_HOME && player_state() == PL_IDLE);
     prof_mark("stats and sync");

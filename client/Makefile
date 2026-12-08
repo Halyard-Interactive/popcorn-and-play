@@ -13,7 +13,7 @@ endif
 TOPDIR ?= $(CURDIR)
 include $(DEVKITARM)/3ds_rules
 
-APP_VERSION		:=	1.0.3
+APP_VERSION		:=	1.0.4
 # Set by tools/build.ps1 (yyMMddHHmm); the self-updater compares it.
 APP_BUILD		?=	0
 APP_TITLE		:=	Popcorn & Play
@@ -48,7 +48,8 @@ CFLAGS	+=	$(INCLUDE) -D__3DS__ -DAPP_VERSION=\"$(APP_VERSION)\" -DAPP_BUILD=$(AP
 CXXFLAGS	:= $(CFLAGS) -fno-rtti -fno-exceptions -std=gnu++11
 
 ASFLAGS	:=	-g $(ARCH)
-LDFLAGS	=	-specs=3dsx.specs -g $(ARCH) -Wl,-Map,$(notdir $*.map)
+# --wrap: the encryption library's random numbers come through core/net.c
+LDFLAGS	=	-specs=3dsx.specs -g $(ARCH) -Wl,-Map,$(notdir $*.map) -Wl,--wrap=sslcGenerateRandomData
 
 LIBS	:= -lcitro2d -lcitro3d -lmpg123 -lcurl -lmbedtls -lmbedx509 -lmbedcrypto -lz -lctru -lm
 

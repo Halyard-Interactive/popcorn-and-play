@@ -164,8 +164,6 @@ static volatile bool s_known_remote;
 
 static double now_s(void) { return (double)svcGetSystemTick() / SYSCLOCK_ARM11; }
 
-static bool s_ndm;  // the Wi-Fi service that keeps StreetPass and the like waiting is open
-
 static float known_kbps(void) { return s_known_remote == net_using_remote() ? s_known_kbps : 0; }
 
 static void learn_kbps(float kbps) {
@@ -612,11 +610,6 @@ static bool keep_coming(const NetPiece* p, void* user) {
 
 static void loader_thread(void* arg) {
     (void)arg;
-    // While the app is open, the console's own Wi-Fi errands (StreetPass, background downloads) wait.
-    Result nrc = ndmuInit();
-    s_ndm = R_SUCCEEDED(nrc);
-    if (s_ndm) nrc = NDMU_EnterExclusiveState(NDM_EXCLUSIVE_STATE_INFRASTRUCTURE);
-    log_printf("net: the Wi-Fi to ourselves: 0x%08lX", (unsigned long)nrc);
     NetCtx* net = net_ctx_new();
     NetPiece piece;  // the segment on its way
     memset(&piece, 0, sizeof piece);
@@ -1490,11 +1483,6 @@ void player_exit(void) {
         if (R_SUCCEEDED(threadJoin(ts[i], 3ULL * 1000 * 1000 * 1000))) threadFree(ts[i]);
     }
     PR.thread = NULL;
-    if (s_ndm) {
-        NDMU_LeaveExclusiveState();
-        ndmuExit();
-        s_ndm = false;
-    }
     free(PR.json);
     free(PR.seg);
     free(P.prep_json);
