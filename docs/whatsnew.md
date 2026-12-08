@@ -1,6 +1,9 @@
 # 1.1.1
 
-You can now fast-forward and rewind in downloaded videos. The seek bar and chapters work there too.
+You can now fast-forward and rewind in downloaded videos. On the HOME Menu you hear popcorn being poured.
+
+## New
+- On the HOME Menu, the app now sounds like popcorn being poured into a bowl. It's a real recording.
 
 ## Fixed
 - In a downloaded video, skipping ahead or back did nothing. The skip buttons, the seek bar and the chapters all work now.

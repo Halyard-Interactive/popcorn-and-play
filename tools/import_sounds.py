@@ -2,7 +2,7 @@
 tools/sfx/recordings/, and SOURCES.md there says what each one is and where it came from.
 
 The menus sound like Deeds & Dice's and Sizzle & Fizz's: a card laid on felt, a card slid, a small book shut.
-What's this app's own is a television being switched on, and popcorn.
+What's this app's own is a television being switched on, and popcorn: popping in the app, poured on the HOME Menu.
 
 This turns them into what the 3DS plays: client/romfs/sfx/<name>.pcm, signed 16-bit little-endian mono at
 32 kHz. Each is cut to its moment, levelled (the sounds you hear most are the quietest), and faded so nothing
@@ -115,14 +115,29 @@ def error() -> np.ndarray:
 
 
 def home_menu() -> np.ndarray:
-    """For the HOME Menu: the set is switched on, and the popcorn pops."""
+    """For the HOME Menu: popcorn poured into a bowl. The first pieces hit the bowl, it fills and gets softer, and a
+    few last ones drop in. Three pours over each other, because one by itself is thin on the 3DS's small speakers."""
+    x = decode("pouring", "highpass=f=240,afftdn=nr=10:nf=-48")
+    top = np.percentile(np.abs(x), 99.93)
+    x = np.tanh(x / top)  # one piece hits much harder than the rest
     out = np.zeros(int(RATE * 2.9))
-    tv = television(1.5, -3.0)
-    out[: len(tv)] += tv
-    p = pops(0.25, 2.5, -2.5, 0.55)
-    i = int(0.36 * RATE)
-    out[i : i + len(p)] += p
-    return np.tanh(out * 1.15) * 0.88
+
+    def add(start: float, end: float, at: float, gain: float, speed: float = 1.0, rise: float = 0.01, fall: float = 0.25) -> None:
+        part = x[int(start * RATE) : int(end * RATE)]
+        part = np.interp(np.arange(0, len(part) - 1, speed), np.arange(len(part)), part) * gain
+        n, m = int(rise * RATE), int(fall * RATE)
+        part[:n] *= np.linspace(0, 1, n)
+        part[-m:] *= np.cos(np.linspace(0, math.pi / 2, m)) ** 2
+        i = int(at * RATE)
+        part = part[: len(out) - i]
+        out[i : i + len(part)] += part
+
+    add(0.12, 2.55, 0.0, 1.0)
+    add(0.36, 2.20, 0.40, 0.85, 0.94)
+    add(0.33, 2.10, 0.95, 0.75, 1.06)
+    add(3.2, 5.2, 0.35, 1.3, 1.0, 0.5, 0.7)  # popcorn landing on popcorn
+    add(1.85, 2.12, 2.45, 1.3, 0.97, 0.01, 0.12)  # the last ones
+    return np.tanh(out / np.percentile(np.abs(out), 99.8) * 0.95) * 0.88
 
 
 def main() -> None:

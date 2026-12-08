@@ -398,7 +398,7 @@ static void build_top(void) {
     label_make(&s_top_foot, s_top_buf, F_META, t, 330, 1);
     if (r != R_CREDITS) return;
     static const char* const C[8][2] = {
-        {"App", "Popcorn & Play " APP_VERSION ", by Soft apps"}, {"Sounds", "Fission9, misjoc, Kenney, FOSSarts,"}, {"", "spitefuloctopus, D. D. Teoli Jr., ezwa"},
+        {"App", "Popcorn & Play " APP_VERSION ", by Soft apps"}, {"Sounds", "ar21749, Fission9, misjoc, Kenney, FOSSarts,"}, {"", "spitefuloctopus, D. D. Teoli Jr., ezwa"},
         {"Lettering", "Fredoka"},                                {"Materials", "Poly Haven"},                       {"Videos", "yt-dlp, FFmpeg, SponsorBlock"},
         {"More", "github.com/Halyard-Interactive/"},                  {"", "popcorn-and-play"},
     };
